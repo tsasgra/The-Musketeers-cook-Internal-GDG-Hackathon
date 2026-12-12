@@ -5,18 +5,25 @@ import { getTodayISO } from "./backend-helpers";
 export type TxKind = "expense" | "income";
 
 /**
- * Cộng delta vào users.balance (âm = trừ). Dùng khi sửa/xóa giao dịch để số dư khớp lại.
- * shortcut: đọc rồi ghi (không atomic) giống route POST hiện có; cần RPC/transaction nếu nhiều thiết bị ghi cùng lúc.
+ * Cộng delta vào users.balance (âm = trừ) khi ghi / sửa / xóa giao dịch.
+ * Ghi có điều kiện "balance vẫn là số vừa đọc": thiết bị khác vừa đổi số dư thì đọc lại và thử lại,
+ * nên hai giao dịch gửi cùng lúc không làm mất lần cập nhật nào.
  */
 export async function adjustBalance(userId: string, delta: number) {
   if (!delta) return;
-  const { data, error } = await supabaseAdmin.from("users").select("balance").eq("id", userId).single();
-  if (error || !data) throw error || new Error("Không tìm thấy tài khoản.");
-  const { error: updateError } = await supabaseAdmin
-    .from("users")
-    .update({ balance: Number(data.balance ?? 0) + delta })
-    .eq("id", userId);
-  if (updateError) throw updateError;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { data, error } = await supabaseAdmin.from("users").select("balance").eq("id", userId).single();
+    if (error || !data) throw error || new Error("Không tìm thấy tài khoản.");
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from("users")
+      .update({ balance: Number(data.balance ?? 0) + delta })
+      .eq("id", userId)
+      .eq("balance", data.balance)
+      .select("id");
+    if (updateError) throw updateError;
+    if (updated?.length) return;
+  }
+  throw new Error("Số dư đang được cập nhật từ nơi khác. Thử lại sau giây lát.");
 }
 
 /**

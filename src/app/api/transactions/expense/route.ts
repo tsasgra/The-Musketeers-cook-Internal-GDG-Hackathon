@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { patchTransaction, deleteTransaction } from "@/lib/finguard/transactions";
+import { patchTransaction, deleteTransaction, adjustBalance } from "@/lib/finguard/transactions";
 import { parseExpenseOcr, type OcrExpenseJson } from "@/lib/finguard/anomaly";
 import { getTodayISO } from "@/lib/finguard/backend-helpers";
 import { expenseSchema } from "@/lib/finguard/schema";
@@ -79,20 +79,8 @@ export async function POST(req: NextRequest) {
 
     if (expError) throw expError;
 
-    // 4. Trừ trực tiếp số tiền vào users.balance
-    const { data: userRow } = await supabaseAdmin
-      .from("users")
-      .select("balance")
-      .eq("id", userId)
-      .single();
-
-    if (userRow) {
-      const newBalance = Number(userRow.balance ?? 0) - tx.amount;
-      await supabaseAdmin
-        .from("users")
-        .update({ balance: newBalance })
-        .eq("id", userId);
-    }
+    // 4. Trừ số tiền vào users.balance (không mất lần cập nhật khi nhiều thiết bị ghi cùng lúc)
+    await adjustBalance(userId, -tx.amount);
 
     // 5. Nếu là giao dịch trả nợ BNPL -> Ghi bnplCartLog và giảm remainingTerms đi 1
     if (tx.category === "Trả nợ / Trả góp" && linkedBnplCartId) {

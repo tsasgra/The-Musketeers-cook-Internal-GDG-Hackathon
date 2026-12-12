@@ -209,6 +209,10 @@ r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJso
 check('ngày 14/12 (tương lai theo giờ Việt Nam) -> 400 FUTURE_DATE', r.status === 400 && r.data.reason === 'FUTURE_DATE', r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, transactionTime: null, paymentMethod: null, category: null, transactionId: 'N1' } });
 check('thiếu giờ, nguồn tiền, danh mục: 200 (cột NOT NULL có mặc định)', r.status === 200, r);
+b0 = bal();
+await Promise.all([1, 2, 3].map((i) => call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 10000, transactionId: 'RACE' + i } })));
+await Promise.all([1, 2].map((i) => call(income, 'POST', '/api/transactions/income', { userId: 1, incomeJson: { isIncome: true, amount: 7000, transactionDate: VN_TODAY, transactionId: 'RACEI' + i } })));
+check('3 khoản chi + 2 khoản thu gửi cùng lúc (hai thiết bị): số dư không mất lần cập nhật nào', bal() === b0 - 30000 + 14000, { got: bal() - b0, want: -16000 });
 const nExp = () => rowsOf('expense').length;
 const ne = nExp();
 b0 = bal();

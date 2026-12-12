@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { patchTransaction, deleteTransaction } from "@/lib/finguard/transactions";
+import { patchTransaction, deleteTransaction, adjustBalance } from "@/lib/finguard/transactions";
 import { getTodayISO } from "@/lib/finguard/backend-helpers";
 import { incomeSchema } from "@/lib/finguard/schema";
 
@@ -77,20 +77,8 @@ export async function POST(req: NextRequest) {
 
     if (incError) throw incError;
 
-    // 3. Cộng tiền vào users.balance
-    const { data: userRow } = await supabaseAdmin
-      .from("users")
-      .select("balance")
-      .eq("id", userId)
-      .single();
-
-    if (userRow) {
-      const newBalance = Number(userRow.balance ?? 0) + amount;
-      await supabaseAdmin
-        .from("users")
-        .update({ balance: newBalance })
-        .eq("id", userId);
-    }
+    // 3. Cộng tiền vào users.balance (không mất lần cập nhật khi nhiều thiết bị ghi cùng lúc)
+    await adjustBalance(userId, amount);
 
     return NextResponse.json({ ok: true, income: savedIncome });
   } catch (error: any) {
