@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   attachSessionCookie,
   createSessionToken,
+  emailLikePattern,
   hashPassword,
   sanitizeUserRow,
 } from "@/lib/auth";
@@ -42,6 +43,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const emailPattern = emailLikePattern(normalizedEmail);
+    if (!emailPattern || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return NextResponse.json({ error: "Email không hợp lệ." }, { status: 400 });
+    }
+
     if (password.length < 6) {
       return NextResponse.json(
         { error: "Mật khẩu phải có ít nhất 6 ký tự." },
@@ -49,11 +55,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: findError } = await supabaseAdmin
       .from("users")
       .select("id")
-      .ilike("email", normalizedEmail)
+      .ilike("email", emailPattern)
       .maybeSingle();
+    if (findError) throw findError;
 
     if (existing) {
       return NextResponse.json(

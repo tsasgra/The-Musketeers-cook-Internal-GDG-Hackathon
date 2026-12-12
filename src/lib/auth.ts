@@ -20,6 +20,16 @@ function getAuthSecret(): string {
   return secret;
 }
 
+/**
+ * Mẫu ILIKE khớp đúng một email, không phân biệt hoa thường (chỉ mục duy nhất trên LOWER(email)).
+ * Thoát \ % _ để chúng không thành ký tự đại diện, nếu không `john%` dò được email người khác.
+ * PostgREST coi * là % mà không thoát được, nên email có * trả về null (coi như không hợp lệ).
+ */
+export function emailLikePattern(email: string): string | null {
+  if (email.includes("*")) return null;
+  return email.replace(/[\\%_]/g, (ch) => "\\" + ch);
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, 64).toString("hex");

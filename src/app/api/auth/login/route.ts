@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   attachSessionCookie,
   createSessionToken,
+  emailLikePattern,
   sanitizeUserRow,
   verifyPassword,
 } from "@/lib/auth";
@@ -23,10 +24,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const emailPattern = emailLikePattern(normalizedEmail);
+    if (!emailPattern) {
+      return NextResponse.json({ error: "Email hoặc mật khẩu không đúng." }, { status: 401 });
+    }
+
     const { data: userRow, error } = await supabaseAdmin
       .from("users")
       .select("*")
-      .ilike("email", normalizedEmail)
+      .ilike("email", emailPattern)
       .maybeSingle();
 
     if (error) throw error;
