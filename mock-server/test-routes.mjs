@@ -150,6 +150,8 @@ check(`dashboard: 200, currentBalance = 3.000.000 − ${reserve.toLocaleString('
 check('dashboard: không có NaN/null lạ trong JSON', r.status === 200 && !/NaN|Infinity/.test(r.text), r.text.slice(0, 200));
 check('dashboard: hũ Giày đã khóa có isClosed, các hũ mở còn trong savingJars', r.status === 200 && Array.isArray(r.data.savingJars) && r.data.savingJars.some((j) => String(j.id ?? j.goalId) === String(jar.id) && j.isClosed === true) && r.data.savingJars.some((j) => String(j.id ?? j.goalId) === '1'), r.status === 200 ? r.data.savingJars : r);
 check('dashboard: khoản Giày đã trả xong không còn trong activeDebts', r.status === 200 && !r.data.activeDebts.some((d) => String(d.id) === String(activeId)), r.status === 200 ? r.data.activeDebts : r);
+r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: { ...shoe, itemName: 'Tai nghe', firstDueDate: 'abc' } });
+check('analyze: firstDueDate sai định dạng -> 400 (không âm thầm bỏ qua kỳ trả của món mới)', r.status === 400, r.status === 200 ? r.data.cashflow.status : r);
 r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: { ...shoe, itemName: 'Tai nghe' } });
 check('analyze: 200, timeline 60 ngày, nudge (Gemini bị chặn thì dùng câu của engine)', r.status === 200 && r.data.cashflow.timeline.length === 60 && typeof r.data.nudgeMessage === 'string' && r.data.nudgeMessage.length > 0, r.status === 200 ? { s: r.data.cashflow.status } : r);
 

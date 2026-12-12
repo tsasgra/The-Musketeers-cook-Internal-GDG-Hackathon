@@ -36,7 +36,9 @@ export async function POST(req: NextRequest) {
       newBnpl.selectedTerm < 1 ||
       !Number.isInteger(newBnpl.dueDayOfMonth) ||
       newBnpl.dueDayOfMonth < 1 ||
-      newBnpl.dueDayOfMonth > 31
+      newBnpl.dueDayOfMonth > 31 ||
+      // engine so chuỗi ngày: giá trị lạ làm món mới không bao giờ bị trừ kỳ (báo an toàn sai)
+      (newBnpl.firstDueDate != null && !(typeof newBnpl.firstDueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(newBnpl.firstDueDate)))
     ) {
       return NextResponse.json(
         {
