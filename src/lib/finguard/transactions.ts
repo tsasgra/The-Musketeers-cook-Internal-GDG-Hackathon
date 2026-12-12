@@ -62,12 +62,29 @@ export async function patchTransaction(kind: TxKind, userId: string | null, id: 
   const parsed = parseTxPatch(body, kind);
   if (!parsed.ok) return { status: 400, body: { ok: false, reason: parsed.reason } };
 
-  const { data: old, error: findError } = await supabaseAdmin.from(kind).select("*").eq("id", id).eq("userId", userId).maybeSingle();
-  if (findError) throw findError;
-  if (!old) return { status: 404, body: { error: "Không tìm thấy giao dịch." } };
-
-  const { data: saved, error } = await supabaseAdmin.from(kind).update(parsed.patch).eq("id", id).eq("userId", userId).select().single();
-  if (error) throw error;
+  // Ghi có điều kiện "số tiền / ngày / danh mục vẫn như vừa đọc": thiết bị khác vừa sửa thì đọc lại, để chênh lệch
+  // bù vào số dư (và log trả góp) tính đúng từ bản trước đó
+  const catKey = kind === "expense" ? "category" : "incomeCategory";
+  let old: Record<string, any> | null = null;
+  let saved: Record<string, any> | null = null;
+  for (let attempt = 0; attempt < 8 && !saved; attempt++) {
+    const { data, error: findError } = await supabaseAdmin.from(kind).select("*").eq("id", id).eq("userId", userId).maybeSingle();
+    if (findError) throw findError;
+    if (!data) return { status: 404, body: { error: "Không tìm thấy giao dịch." } };
+    old = data;
+    const { data: rows, error } = await supabaseAdmin
+      .from(kind)
+      .update(parsed.patch)
+      .eq("id", id)
+      .eq("userId", userId)
+      .eq("amount", data.amount)
+      .eq("transactionDate", data.transactionDate)
+      .eq(catKey, data[catKey])
+      .select();
+    if (error) throw error;
+    saved = rows?.[0] ?? null;
+  }
+  if (!old || !saved) throw new Error("Giao dịch đang được sửa từ nơi khác. Thử lại sau giây lát.");
 
   // Chi: số mới lớn hơn thì số dư giảm thêm. Thu: số mới lớn hơn thì số dư tăng thêm.
   const diff = parsed.amount - Number(old.amount ?? 0);
