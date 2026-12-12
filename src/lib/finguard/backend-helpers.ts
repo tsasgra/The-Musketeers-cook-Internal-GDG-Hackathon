@@ -39,14 +39,28 @@ export function jarReserve(goals: any[], saveGoals: any[]): number {
   );
 }
 
-export async function loadJarReserve(userId: string): Promise<number> {
+/** upToSaveId: chỉ tính các dòng saveGoals ghi trước (id ≤) dòng này, để kiểm tra lại sau khi nạp. */
+export async function loadJarReserve(userId: string, upToSaveId?: number): Promise<number> {
+  let saves = supabaseAdmin.from("saveGoals").select("goalId, amount").eq("userId", userId);
+  if (upToSaveId != null) saves = saves.lte("id", upToSaveId);
   const [goalsRes, savesRes] = await Promise.all([
     supabaseAdmin.from("goals").select("id, isClosed, isArchived").eq("userId", userId),
-    supabaseAdmin.from("saveGoals").select("goalId, amount").eq("userId", userId),
+    saves,
   ]);
   if (goalsRes.error) throw goalsRes.error;
   if (savesRes.error) throw savesRes.error;
   return jarReserve(goalsRes.data ?? [], savesRes.data ?? []);
+}
+
+/**
+ * Tiền trong một hũ tính tới dòng saveGoals upToSaveId (gồm nó). Hai lần nạp / rút gửi cùng lúc đều qua bước
+ * kiểm tra trước khi ghi; tính lại chỉ với các dòng ghi trước để dòng ghi sau là dòng bị bỏ nếu vượt giới hạn.
+ * shortcut: còn một khe rất hẹp (dòng đã nhận id nhưng chưa commit lúc dòng kia tính lại); cần hàm SQL có khóa dòng nếu muốn chặn tuyệt đối.
+ */
+export async function jarSavedUpTo(goalId: number, upToSaveId: number): Promise<number> {
+  const { data, error } = await supabaseAdmin.from("saveGoals").select("amount").eq("goalId", goalId).lte("id", upToSaveId);
+  if (error) throw error;
+  return (data ?? []).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
 }
 
 /** Ngày các lần trả kỳ (bnplCartLog) của từng khoản nợ đang trả, để biết hạn kỳ chưa trả tiếp theo. */

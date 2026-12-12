@@ -108,6 +108,17 @@ r = await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 999
 check('rút hũ không tồn tại -> 404', r.status === 404, r);
 r = await call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 2, amount: 3000000 });
 check('nạp quá số dư khả dụng (3.000.000 − 450.000 trong hũ) -> 400 "2.550.000"', r.status === 400 && /2\.550\.000/.test(r.data.error), r);
+const jar1 = () => rowsOf('saveGoals').filter((s) => s.goalId === 1).reduce((a, s) => a + s.amount, 0);
+const target1 = rowsOf('goals').find((g) => g.id === 1).amount;
+let rs = await Promise.all([1, 2].map(() => call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 1, amount: 300000 })));
+check(`nạp 2 × 300.000 cùng lúc (còn thiếu 550.000): hũ không vượt mục tiêu`, jar1() <= target1 && rs.filter((x) => x.status === 200).length * 300000 === jar1() - 450000, { saved: jar1(), target: target1, s: rs.map((x) => x.status) });
+const back = jar1() - 450000;
+if (back > 0) await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 1, amount: back });
+rs = await Promise.all([1, 2].map(() => call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 1, amount: 300000 })));
+check('rút 2 × 300.000 cùng lúc (hũ có 450.000): hũ không âm', jar1() >= 0 && 450000 - rs.filter((x) => x.status === 200).length * 300000 === jar1(), { saved: jar1(), s: rs.map((x) => x.status) });
+const refill = 450000 - jar1();
+if (refill > 0) await call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 1, amount: refill });
+check('hũ 1 về lại 450.000 cho các test sau', jar1() === 450000, jar1());
 
 console.log('\nTạo hũ, xác nhận BNPL');
 r = await call(goals, 'POST', '/api/goals', { userId: 1, name: 'Máy ảnh', targetAmount: 900000, days: 30 });
