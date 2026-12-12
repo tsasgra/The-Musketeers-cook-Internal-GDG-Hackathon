@@ -52,7 +52,10 @@
       $('vdTitle').textContent = `Số dư thấp nhất 60 ngày tới vẫn còn`;
       $('vdNum').innerHTML = `${cf.minBalancePoint.balance < 0 ? '−' : ''}${num(Math.abs(cf.minBalancePoint.balance))}<span>đ</span>`;
     }
-    $('vdSub').textContent = `${CAUSE[cf.cause] || ''}${fd ? '' : ` Thấp nhất vào ngày ${short(cf.minBalancePoint.date)}.`}`;
+    // Nhãn đỏ/cam mà số dư không thủng: lý do nằm ở các cảnh báo chi tiêu, nói rõ để không mâu thuẫn
+    const alerts = (health.alerts || []).length;
+    const why = !fd && tone !== 'safe' && alerts ? ` Nhưng chi tiêu đang có ${alerts} cảnh báo, xem chi tiết bên dưới.` : '';
+    $('vdSub').textContent = `${CAUSE[cf.cause] || ''}${fd ? '' : ` Thấp nhất vào ngày ${short(cf.minBalancePoint.date)}.`}${why}`;
     $('vdNudge').innerHTML = `${FG.icon('spark', 16)}<span>${FG.esc(human(r.nudgeMessage || cf.warningMessage))}</span>`;
     $('vdNudge').title = 'Lời khuyên do Gemini viết dựa trên kết quả engine';
   }
