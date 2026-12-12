@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
 import { patchTransaction, deleteTransaction } from "@/lib/finguard/transactions";
 import { getTodayISO } from "@/lib/finguard/backend-helpers";
+import { incomeSchema } from "@/lib/finguard/schema";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,8 +19,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, reason: "NOT_AN_INCOME" }, { status: 400 });
     }
 
-    const amount = Number(incomeJson.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const amount = Math.round(Number(incomeJson.amount));
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
       return NextResponse.json({ ok: false, reason: "MISSING_AMOUNT" }, { status: 400 });
     }
 
@@ -35,13 +36,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, reason: "FUTURE_DATE" }, { status: 400 });
     }
 
-    // 1. Lọc trùng theo transactionId nếu có
-    if (incomeJson.transactionId) {
+    // Danh mục phải nằm trong danh sách (giống PATCH); bỏ trống thì là "Khác"
+    const incomeCategory = incomeJson.incomeCategory ?? "Khác";
+    if (!(incomeSchema.properties?.incomeCategory?.enum ?? []).includes(incomeCategory)) {
+      return NextResponse.json({ ok: false, reason: "INVALID_CATEGORY" }, { status: 400 });
+    }
+    const transactionId = String(incomeJson.transactionId ?? "").trim() || null;
+
+    // 1. Lọc trùng theo transactionId nếu có (cùng dạng đã cắt khoảng trắng như lúc lưu)
+    if (transactionId) {
       const { data: existing } = await supabaseAdmin
         .from("income")
         .select("id")
         .eq("userId", userId)
-        .eq("transactionId", incomeJson.transactionId)
+        .eq("transactionId", transactionId)
         .maybeSingle();
 
       if (existing) {
@@ -57,12 +65,12 @@ export async function POST(req: NextRequest) {
       .from("income")
       .insert({
         userId,
-        amount: Math.round(amount),
+        amount,
         sender: incomeJson.sender ?? null,
-        incomeCategory: incomeJson.incomeCategory ?? "Khác",
+        incomeCategory,
         transactionDate,
         transactionTime: incomeJson.transactionTime ?? null,
-        transactionId: incomeJson.transactionId?.trim() || null,
+        transactionId,
       })
       .select()
       .single();
@@ -77,7 +85,7 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (userRow) {
-      const newBalance = Number(userRow.balance ?? 0) + Math.round(amount);
+      const newBalance = Number(userRow.balance ?? 0) + amount;
       await supabaseAdmin
         .from("users")
         .update({ balance: newBalance })
