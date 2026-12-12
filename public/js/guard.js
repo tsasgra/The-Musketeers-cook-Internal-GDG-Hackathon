@@ -70,7 +70,7 @@
 
   async function handle(file, err) {
     $('err').textContent = '';
-    if (err) return ($('err').textContent = err.message);
+    if (err) return show('pick'), ($('err').textContent = err.message);
     if (busy) return;
     busy = true;
     try {
@@ -114,10 +114,8 @@
     fill({ screenType: 'cart', provider: 'SPAYLATER', selectedTerm: 3 });
     $('fName').focus();
   });
-  $('againBtn').addEventListener('click', () => {
-    show('pick');
-    $('pickBtn').focus();
-  });
+  // Chọn ảnh khác = mở ngay hộp chọn ảnh từ máy (như bấm "chọn ảnh từ máy"); hủy thì giữ nguyên thẻ đang xem
+  $('againBtn').addEventListener('click', () => $('pickBtn').click());
 
   // ---------- Review Card 1: dữ liệu bnplCartSchema ----------
   function fill(d) {
