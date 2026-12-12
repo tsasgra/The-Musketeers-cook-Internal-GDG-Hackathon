@@ -217,10 +217,13 @@
     if (st.invalid) $('rvSum').textContent = '';
     else if (st.missing.length) $('rvSum').innerHTML = `Điền nốt <b>${st.missing.map((k) => REQUIRED[k]).join(', ')}</b> (ô viền cam) để mở khóa nút phân tích.`;
     else {
-      const first = FG.cashflow.firstDueAfter(p.dueDayOfMonth);
-      const last = FG.cashflow.dueDate(first, p.selectedTerm - 1);
+      // Đơn đã chốt và đã trả vài kỳ: chỉ tính các kỳ còn lại, kỳ tới là lần đến hạn gần nhất (như Sổ nợ)
+      const left = p.remainingTerms || p.selectedTerm;
+      const paid = p.selectedTerm - left;
+      const first = paid > 0 ? FG.cashflow.dueDate(FG.cashflow.firstDueFromDay(p.dueDayOfMonth, paid), paid) : FG.cashflow.firstDueAfter(p.dueDayOfMonth);
+      const last = FG.cashflow.dueDate(first, left - 1);
       const fee = p.itemPrice ? p.totalPayable - p.itemPrice : 0;
-      $('rvSum').innerHTML = `${p.selectedTerm} kỳ × <b class="num">${num(p.amountPerTerm)} đ</b>, từ <b>${FG.date.short(first)}</b> đến <b>${FG.date.short(last)}</b>. Tổng phải trả <b class="num">${num(p.totalPayable)} đ</b>${
+      $('rvSum').innerHTML = `${left} kỳ${paid > 0 ? ' còn lại' : ''} × <b class="num">${num(p.amountPerTerm)} đ</b>, từ <b>${FG.date.short(first)}</b> đến <b>${FG.date.short(last)}</b>. ${paid > 0 ? `Còn phải trả <b class="num">${num(p.amountPerTerm * left)} đ</b>, cả gói` : 'Tổng phải trả'} <b class="num">${num(p.totalPayable)} đ</b>${
         fee > 1000 ? `, đắt hơn mua thẳng <b class="num is-negative">${num(fee)} đ</b> (lãi, phí)` : ''
       }.`;
     }

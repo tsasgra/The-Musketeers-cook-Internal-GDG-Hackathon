@@ -791,13 +791,15 @@ window.FG = window.FG || {};
     let goal = null;
     if (decision === 'active') {
       const count = plan.selectedTerm;
+      const paid = count - (plan.remainingTerms != null ? plan.remainingTerms : count);
       local = await FG.debts.add({
         platform,
         item: plan.itemName || platform,
         amount: plan.amountPerTerm,
         count,
-        paid: count - (plan.remainingTerms != null ? plan.remainingTerms : count),
-        firstDue: plan.firstDueDate || FG.cashflow.firstDueAfter(plan.dueDayOfMonth),
+        paid,
+        // Đơn đã trả vài kỳ: tính ngày kỳ 1 lùi theo số kỳ đã trả (giống bản sao từ Backend), không thì kỳ tới bị lệch 1 tháng
+        firstDue: plan.firstDueDate || (paid > 0 ? FG.cashflow.firstDueFromDay(plan.dueDayOfMonth, paid) : FG.cashflow.firstDueAfter(plan.dueDayOfMonth)),
         dueDay: plan.dueDayOfMonth,
         total: plan.totalPayable,
         itemPrice: plan.itemPrice,
