@@ -27,6 +27,22 @@ export async function POST(req: NextRequest) {
     if (!userId || !plan || !decision) {
       return NextResponse.json({ error: "Thiếu dữ liệu xác nhận." }, { status: 400 });
     }
+    if (!["pending_48h", "saving_jar", "active"].includes(decision)) {
+      return NextResponse.json({ error: "Lựa chọn không hợp lệ." }, { status: 400 });
+    }
+    const terms = Number(plan.selectedTerm);
+    const left = plan.remainingTerms == null ? terms : Number(plan.remainingTerms);
+    const day = Number(plan.dueDayOfMonth);
+    if (
+      !Number.isInteger(terms) || terms < 1 || !(Number(plan.amountPerTerm) > 0) ||
+      !Number.isInteger(day) || day < 1 || day > 31 ||
+      !Number.isInteger(left) || left < 1 || left > terms
+    ) {
+      return NextResponse.json(
+        { error: "Thông tin trả góp không hợp lệ: cần số kỳ, tiền mỗi kỳ, hạn trả hằng tháng và số kỳ còn lại từ 1 đến số kỳ." },
+        { status: 400 }
+      );
+    }
 
     // 1. Chuẩn bị dữ liệu lưu bảng bnplCart
     const cooldownUntil =
@@ -43,7 +59,7 @@ export async function POST(req: NextRequest) {
         totalPayable: plan.totalPayable,
         itemPrice: plan.itemPrice ?? null,
         selectedTerm: plan.selectedTerm,
-        remainingTerms: decision === "active" ? (plan.remainingTerms ?? plan.selectedTerm) : 0,
+        remainingTerms: decision === "active" ? left : 0,
         amountPerTerm: plan.amountPerTerm,
         dueDayOfMonth: plan.dueDayOfMonth,
         debtStatus: decision,

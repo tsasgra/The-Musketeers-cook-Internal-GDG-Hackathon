@@ -921,7 +921,12 @@ window.FG = window.FG || {};
     async confirm(body) {
       const { userId, plan, decision } = body;
       if (!userId || !plan || !decision) fail(400, { error: 'Thiếu dữ liệu xác nhận.' });
-      if (!['pending_48h', 'saving_jar', 'active'].includes(decision)) fail(500, { error: 'Lỗi lưu lựa chọn BNPL.' });
+      if (!['pending_48h', 'saving_jar', 'active'].includes(decision)) fail(400, { error: 'Lựa chọn không hợp lệ.' });
+      const terms = Number(plan.selectedTerm);
+      const left = plan.remainingTerms == null ? terms : Number(plan.remainingTerms);
+      const day = Number(plan.dueDayOfMonth);
+      if (!Number.isInteger(terms) || terms < 1 || !(Number(plan.amountPerTerm) > 0) || !Number.isInteger(day) || day < 1 || day > 31 || !Number.isInteger(left) || left < 1 || left > terms)
+        fail(400, { error: 'Thông tin trả góp không hợp lệ: cần số kỳ, tiền mỗi kỳ, hạn trả hằng tháng và số kỳ còn lại từ 1 đến số kỳ.' });
       const { local, goal } = await writeConfirm(body);
       const cartId = decision === 'saving_jar' ? 'jar-' + goal.id : local.id;
       const bnplCart = {

@@ -109,7 +109,11 @@ try {
   const activeId = r.data && r.data.bnplCart && r.data.bnplCart.id;
   check('active -> bnplCart.debtStatus active, remainingTerms = selectedTerm', r.status === 200 && r.data.bnplCart.debtStatus === 'active' && r.data.bnplCart.remainingTerms === 3, r);
   r = await call('POST', '/api/bnpl/confirm', { userId: USER_ID, plan: shoe, decision: 'abc' });
-  check('decision sai -> lỗi (4xx/5xx)', r.status >= 400, r);
+  check('decision sai -> 400', r.status === 400 && r.data.error, r);
+  for (const remainingTerms of [0, 4, 1.5]) {
+    r = await call('POST', '/api/bnpl/confirm', { userId: USER_ID, plan: { ...shoe, remainingTerms }, decision: 'active' });
+    check(`remainingTerms ${remainingTerms} (3 kỳ) -> 400`, r.status === 400 && r.data.error, r);
+  }
 
   console.log('\n4. POST /api/transactions/expense');
   const exp = { isDeduction: true, amount: 45000, merchant: 'Cơm tấm', category: 'Ăn uống', paymentMethod: 'MOMO', transactionDate: today, transactionTime: '12:15', transactionId: 'MM' + uniq };

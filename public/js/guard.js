@@ -12,7 +12,7 @@
   let readUrl = null; // ảnh đang hiện ở bước "AI đang đọc"
 
   const TERMS = [1, 2, 3, 6, 12];
-  const REQUIRED = { selectedTerm: 'Số kỳ', amountPerTerm: 'Tiền mỗi kỳ', dueDayOfMonth: 'Hạn trả hàng tháng' };
+  const REQUIRED = { selectedTerm: 'Số kỳ', amountPerTerm: 'Tiền mỗi kỳ', dueDayOfMonth: 'Hạn trả hàng tháng', remainingTerms: 'Số kỳ còn lại' };
   const SCREEN = { cart: 'Giỏ hàng', checkout: 'Trang thanh toán', term_selection: 'Bảng chọn kỳ hạn', order_confirmation: 'Đơn đã chốt' };
   let screenType = 'cart';
   // Phí/lãi mỗi kỳ (VNĐ): SPayLater thu cùng một mức ở mọi gói ≥ 2 kỳ, gói 1 kỳ 0% phí
@@ -174,9 +174,11 @@
     };
     const price = FG.money.parse($('fPrice').value);
     if (price > 0) p.itemPrice = price;
-    // Đơn đã chốt có thể đã trả vài kỳ: gửi số kỳ còn lại (1..selectedTerm)
-    if (screenType === 'order_confirmation' && p.selectedTerm >= 1)
-      p.remainingTerms = Math.min(p.selectedTerm, Math.max(1, Math.round(Number($('fRemain').value)) || p.selectedTerm));
+    // Đơn đã chốt có thể đã trả vài kỳ: gửi số kỳ còn lại (1..selectedTerm); số sai để null cho reviewState báo
+    if (screenType === 'order_confirmation' && p.selectedTerm >= 1) {
+      const left = Number($('fRemain').value);
+      p.remainingTerms = Number.isInteger(left) && left >= 1 && left <= p.selectedTerm ? left : null;
+    }
     return p;
   };
 
@@ -187,6 +189,7 @@
     if (!(p.selectedTerm >= 1)) missing.push('selectedTerm');
     if (!(p.amountPerTerm > 0)) missing.push('amountPerTerm');
     if (!(p.dueDayOfMonth >= 1 && p.dueDayOfMonth <= 31)) missing.push('dueDayOfMonth');
+    if (p.remainingTerms === null) missing.push('remainingTerms');
     return { invalid: false, missing, canAnalyze: !missing.length, order: screenType === 'order_confirmation' };
   }
 
@@ -215,7 +218,7 @@
     $('saveDebtBtn').disabled = !st.canAnalyze;
     // Tóm tắt
     if (st.invalid) $('rvSum').textContent = '';
-    else if (st.missing.length) $('rvSum').innerHTML = `Điền nốt <b>${st.missing.map((k) => REQUIRED[k]).join(', ')}</b> (ô viền cam) để mở khóa nút phân tích.`;
+    else if (st.missing.length) $('rvSum').innerHTML = `Điền nốt <b>${st.missing.map((k) => (k === 'remainingTerms' ? `${REQUIRED[k]}: từ 1 đến ${p.selectedTerm}` : REQUIRED[k])).join(', ')}</b> (ô viền cam) để mở khóa nút phân tích.`;
     else {
       // Đơn đã chốt và đã trả vài kỳ: chỉ tính các kỳ còn lại, kỳ tới là lần đến hạn gần nhất (như Sổ nợ)
       const left = p.remainingTerms || p.selectedTerm;
@@ -223,7 +226,7 @@
       const first = paid > 0 ? FG.cashflow.dueDate(FG.cashflow.firstDueFromDay(p.dueDayOfMonth, paid), paid) : FG.cashflow.firstDueAfter(p.dueDayOfMonth);
       const last = FG.cashflow.dueDate(first, left - 1);
       const fee = p.itemPrice ? p.totalPayable - p.itemPrice : 0;
-      $('rvSum').innerHTML = `${left} kỳ${paid > 0 ? ' còn lại' : ''} × <b class="num">${num(p.amountPerTerm)} đ</b>, từ <b>${FG.date.short(first)}</b> đến <b>${FG.date.short(last)}</b>. ${paid > 0 ? `Còn phải trả <b class="num">${num(p.amountPerTerm * left)} đ</b>, cả gói` : 'Tổng phải trả'} <b class="num">${num(p.totalPayable)} đ</b>${
+      $('rvSum').innerHTML = `${left} kỳ${paid > 0 ? ' còn lại' : ''} × <b class="num">${num(p.amountPerTerm)} đ</b>, ${left > 1 ? `từ <b>${FG.date.short(first)}</b> đến <b>${FG.date.short(last)}</b>` : `hạn <b>${FG.date.short(first)}</b>`}. ${paid > 0 ? `Còn phải trả <b class="num">${num(p.amountPerTerm * left)} đ</b>, cả gói` : 'Tổng phải trả'} <b class="num">${num(p.totalPayable)} đ</b>${
         fee > 1000 ? `, đắt hơn mua thẳng <b class="num is-negative">${num(fee)} đ</b> (lãi, phí)` : ''
       }.`;
     }
