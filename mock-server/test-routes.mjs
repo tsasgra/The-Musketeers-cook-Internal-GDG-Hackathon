@@ -328,6 +328,17 @@ r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: 'abc',
 check('cartId không phải số -> 404 (không 500)', r.status === 404, r);
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, decision: 'active' });
 check('thiếu plan khi chốt -> 400', r.status === 400, r);
+const nGoals = () => rowsOf('goals').length;
+const [c0, g0] = [nCarts(), nGoals()];
+for (const [label, body] of [
+  ['tổng tiền là chữ', { decision: 'active', plan: { ...coat, totalPayable: 'abc' } }],
+  ['ví không có trong danh sách', { decision: 'active', plan: { ...coat, provider: 'PAYPAL' } }],
+  ['hũ với mục tiêu là chữ', { decision: 'saving_jar', plan: coat, savingJarOptions: { targetAmount: 'abc' } }],
+  ['hũ với tiền mỗi ngày âm', { decision: 'saving_jar', plan: coat, savingJarOptions: { targetAmount: 900000, dailySavingAmount: -5 } }],
+]) {
+  r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, ...body });
+  check(`xác nhận ${label} -> 400, không ghi dòng bnplCart / hũ nào`, r.status === 400 && nCarts() === c0 && nGoals() === g0, { s: r.status, carts: nCarts() - c0, goals: nGoals() - g0 });
+}
 
 console.log('\nHạn kỳ chưa trả tiếp theo (bnplCartLog)');
 const { nextUnpaidDueDate } = await jiti.import(REPO + '/src/lib/finguard/cashflow.ts');

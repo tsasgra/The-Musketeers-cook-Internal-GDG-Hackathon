@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
 import type { BnplPlanInput, DebtStatus } from "@/lib/finguard/cashflow";
 import { getTodayISO, loadJarReserve } from "@/lib/finguard/backend-helpers";
+import { bnplCartSchema } from "@/lib/finguard/schema";
 
 export async function POST(req: NextRequest) {
   try {
@@ -71,6 +72,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Kiểm tra hết trước khi ghi: lỗi ở bước tạo hũ sau khi đã ghi bnplCart để lại dòng saving_jar mồ côi
+    const money = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    const providers = (bnplCartSchema.properties?.provider?.enum ?? []) as string[];
+    const jarTarget = savingJarOptions?.targetAmount ?? plan.itemPrice ?? plan.totalPayable;
+    const jarDaily = savingJarOptions?.dailySavingAmount ?? 0;
+    if (
+      !money(plan.totalPayable) ||
+      (plan.itemPrice != null && !money(plan.itemPrice)) ||
+      (plan.provider != null && !providers.includes(plan.provider)) ||
+      (decision === "saving_jar" && (!money(jarTarget) || !(jarTarget > 0) || !money(jarDaily)))
+    ) {
+      return NextResponse.json({ error: "Thông tin món hàng, ví trả sau hoặc hũ tích lũy không hợp lệ." }, { status: 400 });
+    }
+
     // 1. Chuẩn bị dữ liệu lưu bảng bnplCart
     // Hoàn tác "bỏ món" giữ đồng hồ cũ; hoãn mới hoặc hoãn tiếp thì chạy lại 48 giờ
     const cooldownUntil =
@@ -107,8 +122,8 @@ export async function POST(req: NextRequest) {
     // 2. Nếu user chọn "saving_jar" -> Tạo thêm mục tiêu trong bảng goals (Luồng 4)
     let createdGoal = null;
     if (decision === "saving_jar") {
-      const targetAmount = savingJarOptions?.targetAmount ?? plan.itemPrice ?? plan.totalPayable;
-      const dailySavingAmount = savingJarOptions?.dailySavingAmount ?? 0;
+      const targetAmount = Math.round(jarTarget);
+      const dailySavingAmount = Math.round(jarDaily);
 
       const { data: goalData, error: goalError } = await supabaseAdmin
         .from("goals")
