@@ -33,10 +33,12 @@ export async function POST(req: NextRequest) {
       fixedExpenses?: number;
     };
 
-    const trimmedName = (name ?? username)?.trim();
-    const normalizedEmail = email?.trim().toLowerCase();
+    // Thân JSON do client gửi: trường không phải chuỗi thì coi như thiếu (trước đây .trim() ném lỗi -> 500)
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const trimmedName = str(name ?? username);
+    const normalizedEmail = str(email).toLowerCase();
 
-    if (!trimmedName || !normalizedEmail || !password) {
+    if (!trimmedName || !normalizedEmail || typeof password !== "string" || !password) {
       return NextResponse.json(
         { error: "Vui lòng nhập đầy đủ username, email và mật khẩu." },
         { status: 400 }
@@ -76,7 +78,7 @@ export async function POST(req: NextRequest) {
       .insert({
         name: trimmedName,
         email: normalizedEmail,
-        phone_number: phone_number?.trim() || null,
+        phone_number: (typeof phone_number === "string" && phone_number.trim()) || null,
         passwordHash,
         onboarded: false,
         balance: Math.max(0, Math.round(Number(balance) || 0)),

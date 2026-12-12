@@ -178,6 +178,16 @@ for (const probe of ['%', 'john%', 'john_doe@example.co_', '*', '%@example.com']
 }
 r = await log('johnxdoe@example.com', 'sai-mat-khau');
 check('sai mật khẩu -> 401', r.status === 401, r);
+for (const [label, body] of [
+  ['name là số', { name: 123, email: 'so1@example.com', password: 'secret123' }],
+  ['email là số', { name: 'A', email: 12345, password: 'secret123' }],
+  ['password là số', { name: 'A', email: 'so2@example.com', password: 12345678 }],
+]) {
+  r = await call(register, 'POST', '/api/auth/register', body);
+  check(`đăng ký ${label} -> 400 (không 500)`, r.status === 400, r);
+}
+r = await call(login, 'POST', '/api/auth/login', { email: ['johnxdoe@example.com'], password: 'secret123' });
+check('đăng nhập email là mảng -> 400/401 (không 500)', r.status === 400 || r.status === 401, r);
 
 console.log('\nThu chi');
 const bal = () => rowsOf('users').find((u) => u.id === 1).balance;

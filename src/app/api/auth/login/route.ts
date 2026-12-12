@@ -16,8 +16,9 @@ export async function POST(req: NextRequest) {
       password?: string;
     };
 
-    const normalizedEmail = email?.trim().toLowerCase();
-    if (!normalizedEmail || !password) {
+    // Thân JSON do client gửi: email / mật khẩu không phải chuỗi thì báo thiếu thay vì lỗi 500
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (!normalizedEmail || typeof password !== "string" || !password) {
       return NextResponse.json(
         { error: "Vui lòng nhập email và mật khẩu." },
         { status: 400 }
