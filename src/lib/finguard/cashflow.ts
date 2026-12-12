@@ -146,6 +146,36 @@ function addDays(base: Date, n: number): Date {
   return d;
 }
 
+/**
+ * Hạn của kỳ CHƯA trả tiếp theo của khoản nợ đang trả (bnplCart không lưu lịch, chỉ có ngày N hằng tháng).
+ * Mỗi lần trả (bnplCartLog.date) được tính cho ngày đến hạn gần nó nhất: trả sớm = kỳ sắp tới, trả trễ = kỳ vừa qua;
+ * trả thêm trong cùng kỳ thì sang kỳ kế. Đã trả trước kỳ sắp tới thì kỳ sau mới là hạn tiếp theo;
+ * không có lần trả nào hoặc đang trễ thì là ngày N gần nhất kể từ hôm nay (như trước).
+ */
+export function nextUnpaidDueDate(dueDay: number, todayISO: string, paidDates: string[] = []): string {
+  const occ = (y: number, m: number) => toISODate(new Date(y, m, Math.min(dueDay, new Date(y, m + 1, 0).getDate())));
+  const parse = (s: string) => {
+    const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const shift = (s: string, k: number) => occ(parse(s).getFullYear(), parse(s).getMonth() + k);
+  const t = parse(todayISO);
+  let upcoming = occ(t.getFullYear(), t.getMonth());
+  if (upcoming < todayISO) upcoming = shift(upcoming, 1);
+
+  let covered: string | null = null;
+  for (const paid of paidDates.map((s) => s.slice(0, 10)).sort()) {
+    const p = parse(paid);
+    const here = occ(p.getFullYear(), p.getMonth());
+    const [prev, next] = here === paid ? [here, here] : here > paid ? [shift(here, -1), here] : [here, shift(here, 1)];
+    let due = parse(next).getTime() - p.getTime() <= p.getTime() - parse(prev).getTime() ? next : prev;
+    if (covered && due <= covered) due = shift(covered, 1);
+    covered = due;
+  }
+  const after = covered ? shift(covered, 1) : upcoming;
+  return after > upcoming ? after : upcoming;
+}
+
 /** Lấy "Hôm nay" theo lịch Việt Nam, tránh lệch ngày khi server chạy ở múi giờ UTC. */
 function todayInTimeZone(tz = "Asia/Ho_Chi_Minh"): Date {
   const iso = new Intl.DateTimeFormat("en-CA", {
@@ -277,9 +307,9 @@ function simulate(
         });
       }
 
-      // 4.4 Trừ các kỳ nợ BNPL cũ đang active đến hạn trong ngày
+      // 4.4 Trừ các kỳ nợ BNPL cũ đang active đến hạn trong ngày (firstDueDate = hạn kỳ chưa trả tiếp theo, nếu biết)
       activeDebts.forEach((debt, idx) => {
-        if (termsLeft[idx] > 0 && isSameDayOfMonth(date, debt.dueDayOfMonth)) {
+        if (termsLeft[idx] > 0 && (!debt.firstDueDate || dateStr >= debt.firstDueDate) && isSameDayOfMonth(date, debt.dueDayOfMonth)) {
           balance -= debt.amountPerTerm;
           termsLeft[idx] -= 1;
           events.push({

@@ -659,12 +659,13 @@ window.FG = window.FG || {};
       danger: true,
     });
     if (!yes) return;
-    await FG.tx.remove(id);
+    // remove trả về bản cần khôi phục (khoản trả góp mang theo khoản nợ để trừ lại kỳ)
+    const removed = (await FG.tx.remove(id)) || t;
     onDone && onDone();
     FG.toast('Đã xóa giao dịch', {
       label: 'Hoàn tác',
       fn: async () => {
-        await FG.tx.restore(t);
+        await FG.tx.restore(removed);
         onDone && onDone();
         FG.toast('Đã khôi phục giao dịch');
       },

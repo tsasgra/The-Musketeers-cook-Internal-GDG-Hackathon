@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { buildUserProfile, mapExpenseRows, getTodayISO, jarReserve } from "@/lib/finguard/backend-helpers";
+import { buildUserProfile, mapExpenseRows, getTodayISO, jarReserve, loadDebtPayments } from "@/lib/finguard/backend-helpers";
 import { runCashflowEngine, type BnplPlanInput } from "@/lib/finguard/cashflow";
 import { analyzeFinancialHealth } from "@/lib/finguard/anomaly";
 
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     }
 
     const bnplRows = bnplRes.data ?? [];
-    const profile = buildUserProfile(userRes.data, bnplRows, jarReserve(goalsRes.data ?? [], saveGoalsRes.data ?? []));
+    const profile = buildUserProfile(userRes.data, bnplRows, jarReserve(goalsRes.data ?? [], saveGoalsRes.data ?? []), await loadDebtPayments(bnplRows));
     const transactions = mapExpenseRows(expenseRes.data ?? []);
 
     // 2. Truyền một đơn BNPL rỗng hợp lệ để lấy Baseline 60 ngày và đánh giá sức khỏe tổng thể
@@ -53,7 +53,11 @@ export async function GET(req: NextRequest) {
     const health = analyzeFinancialHealth({ profile, cashflow, transactions });
 
     // 3. Lọc danh sách nợ active và danh sách hoãn 48h
-    const activeDebts = bnplRows.filter((d) => d.debtStatus === "active" && Number(d.remainingTerms) > 0);
+    // nextDueDate: hạn kỳ chưa trả tiếp theo (đã trả sớm kỳ sắp tới thì là kỳ sau), để Sắp đến hạn khớp với dự báo
+    const nextDue = new Map(profile.existingDebts.map((d) => [d.id, d.firstDueDate ?? null]));
+    const activeDebts = bnplRows
+      .filter((d) => d.debtStatus === "active" && Number(d.remainingTerms) > 0)
+      .map((d) => ({ ...d, nextDueDate: nextDue.get(String(d.id)) ?? null }));
     const pending48hList = bnplRows.filter((d) => d.debtStatus === "pending_48h");
 
     // 4. Tính tiến độ từng Hũ tích lũy từ bảng saveGoals

@@ -204,6 +204,8 @@ window.FG = window.FG || {};
     ...(t.paymentMethod ? { paymentMethod: t.paymentMethod } : {}),
     ...(t.transactionTime ? { transactionTime: t.transactionTime } : {}),
     ...(t.transactionId ? { transactionId: t.transactionId } : {}),
+    // khoản trả góp: kỳ nào đã được trừ, để xóa giao dịch thì trả lại kỳ đó
+    ...(t.debtId ? { debtId: t.debtId } : {}),
   });
 
   // Dòng bảng expense / income của Backend -> giao dịch trên máy. Hai bảng đánh số riêng nên id có tiền tố e / i.
@@ -224,7 +226,19 @@ window.FG = window.FG || {};
   const saveRemote = (t) =>
     t.type === 'income'
       ? FG.backend.saveIncome({ isIncome: true, amount: t.amount, sender: t.note || null, incomeCategory: FG.schemaCategory(t.category), transactionDate: t.date, transactionTime: t.transactionTime || null, transactionId: t.transactionId || null }, { note: t.note, category: t.category })
-      : FG.backend.saveExpense({ isDeduction: true, amount: t.amount, merchant: t.note || null, category: FG.schemaCategory(t.category), paymentMethod: t.paymentMethod || 'OTHER', transactionDate: t.date, transactionTime: t.transactionTime || null, transactionId: t.transactionId || null }, { note: t.note, category: t.category });
+      : FG.backend.saveExpense({ isDeduction: true, amount: t.amount, merchant: t.note || null, category: FG.schemaCategory(t.category), paymentMethod: t.paymentMethod || 'OTHER', transactionDate: t.date, transactionTime: t.transactionTime || null, transactionId: t.transactionId || null }, { note: t.note, category: t.category, linkedBnplCartId: t.linkedBnplCartId });
+  // Khoản nợ từ Backend -> ngày kỳ đầu trên máy: nextDueDate (Backend biết kỳ đã trả sớm) lùi lại số kỳ đã trả;
+  // bản Backend cũ chưa có nextDueDate thì đoán từ ngày N hằng tháng
+  const remoteFirstDue = (r, paid) =>
+    r.nextDueDate ? FG.cashflow.dueDate(r.nextDueDate, -paid) : FG.cashflow.firstDueFromDay(Number(r.dueDayOfMonth) || 1, paid);
+  // Trên máy: xóa/khôi phục khoản trả góp thì trả lại/trừ lại kỳ của khoản nợ (Backend tự làm theo bnplCartLog)
+  const shiftPaid = (debtId, delta) => {
+    const all = read(K.debts(uid()), []);
+    const d = all.find((x) => x.id === debtId);
+    if (!d) return;
+    d.paid = Math.min(d.count, Math.max(0, (d.paid || 0) + delta));
+    write(K.debts(uid()), all);
+  };
 
   // Tài khoản thật: đọc/sửa/xóa thẳng trên database; Demo/Khách: localStorage.
   // FG.tx.add luôn ghi trên máy (bản sao sau khi Backend lưu, xem FG.backendLocal.mirror).
@@ -275,20 +289,23 @@ window.FG = window.FG || {};
       if (onServer()) {
         const t = await FG.tx.get(id);
         const { type, rowId } = rowRef(id);
-        await FG.backend.deleteTransaction(type, rowId);
-        return t;
+        const res = await FG.backend.deleteTransaction(type, rowId);
+        // Backend vừa trả lại kỳ cho khoản nợ này: Hoàn tác gửi lại linkedBnplCartId để trừ lại
+        return t && res && res.bnplCartId != null ? { ...t, linkedBnplCartId: res.bnplCartId } : t;
       }
       const all = read(K.tx(uid()), []);
       const t = all.find((x) => x.id === id);
       write(K.tx(uid()), all.filter((x) => x.id !== id));
+      if (t && t.debtId) shiftPaid(t.debtId, -1);
       return t;
     },
-    // Dùng cho nút "Hoàn tác" sau khi xóa
+    // Dùng cho nút "Hoàn tác" sau khi xóa: truyền đúng thứ FG.tx.remove trả về
     async restore(t) {
       if (onServer()) return saveRemote(t);
       const all = read(K.tx(uid()), []);
       all.push(t);
       write(K.tx(uid()), all);
+      if (t.debtId) shiftPaid(t.debtId, 1);
       return t;
     },
   };
@@ -478,31 +495,9 @@ window.FG = window.FG || {};
       const all = read(K.debts(uid()), []);
       write(K.debts(uid()), all.filter((x) => x.id !== id));
     },
-    // Trả kỳ tiếp theo: tăng số kỳ đã trả + ghi một khoản chi "Trả góp"
-    async pay(id) {
-      const all = read(K.debts(uid()), []);
-      const d = all.find((x) => x.id === id);
-      if (!d) throw new Error('Không tìm thấy khoản trả góp này.');
-      const due = FG.cashflow.nextDue(d);
-      if (!due) throw new Error('Khoản này đã trả hết.');
-      d.paid = (d.paid || 0) + 1;
-      write(K.debts(uid()), all);
-      const transaction = await FG.tx.add({
-        type: 'expense',
-        category: 'installment',
-        amount: due.amount,
-        date: FG.date.today(),
-        note: `${d.platform}, ${d.item} (kỳ ${due.index}/${due.total})`,
-      });
-      return { debt: d, transaction };
-    },
-    // Hoàn tác "Đã trả"
-    async unpay(id, txId) {
-      const all = read(K.debts(uid()), []);
-      const d = all.find((x) => x.id === id);
-      if (d && d.paid > 0) d.paid -= 1;
-      write(K.debts(uid()), all);
-      if (txId) await FG.tx.remove(txId);
+    // Hoàn tác "Đã trả": xóa khoản chi vừa ghi (id từ saveExpense), FG.tx.remove trả lại kỳ
+    async unpay(txId) {
+      await FG.tx.remove(onServer() ? 'e' + txId : txId);
     },
   };
 
@@ -653,7 +648,7 @@ window.FG = window.FG || {};
       };
       const debts = (d.activeDebts || []).map((r) => {
         const paid = Math.max(0, r.selectedTerm - r.remainingTerms);
-        return { id: 'r-' + r.id, remoteId: r.id, platform: FG.provider(r.provider), item: r.itemName || '', amount: r.amountPerTerm, count: r.selectedTerm, paid, dueDay: r.dueDayOfMonth, firstDue: FG.cashflow.firstDueFromDay(r.dueDayOfMonth, paid) };
+        return { id: 'r-' + r.id, remoteId: r.id, platform: FG.provider(r.provider), item: r.itemName || '', amount: r.amountPerTerm, count: r.selectedTerm, paid, dueDay: r.dueDayOfMonth, firstDue: remoteFirstDue(r, paid) };
       });
       return { start: p.currentBalance, fc, debts, health: d.health };
     },
@@ -676,6 +671,7 @@ window.FG = window.FG || {};
   // ----- Đổi dữ liệu trên máy -> đúng dòng bảng Supabase mà Backend trả về -----
   const debtRow = (d, userId) => {
     const remainingTerms = Math.max(0, d.count - (d.paid || 0));
+    const next = d.firstDue ? FG.cashflow.nextDue(d) : null;
     return {
       id: d.remoteId != null ? d.remoteId : d.id,
       userId,
@@ -689,6 +685,8 @@ window.FG = window.FG || {};
       dueDayOfMonth: dayOf(d),
       debtStatus: remainingTerms > 0 ? 'active' : 'paid_off',
       cooldownUntil: null,
+      // giống GET /api/dashboard: hạn kỳ chưa trả tiếp theo
+      nextDueDate: next ? next.date : null,
     };
   };
   const coolRow = (c, userId) => ({
@@ -830,6 +828,9 @@ window.FG = window.FG || {};
   }
 
   async function writeExpense(e, extra) {
+    // Trả một kỳ BNPL: Backend ghi bnplCartLog và trừ remainingTerms đi 1 (về 0 thì "paid_off")
+    const linked = e.category === 'Trả nợ / Trả góp' && extra.linkedBnplCartId != null ? String(extra.linkedBnplCartId) : null;
+    const d = linked && (await FG.debts.list()).find((x) => (String(x.id) === linked || String(x.remoteId) === linked) && (x.paid || 0) < x.count);
     const t = await FG.tx.add({
       type: 'expense',
       amount: Math.round(Number(e.amount)) || 0,
@@ -839,13 +840,9 @@ window.FG = window.FG || {};
       paymentMethod: e.paymentMethod || null,
       transactionTime: e.transactionTime || null,
       transactionId: e.transactionId || null,
+      ...(d ? { debtId: d.id } : {}),
     });
-    // Trả một kỳ BNPL: Backend ghi bnplCartLog và trừ remainingTerms đi 1 (về 0 thì "paid_off")
-    if (e.category === 'Trả nợ / Trả góp' && extra.linkedBnplCartId != null) {
-      const id = String(extra.linkedBnplCartId);
-      const d = (await FG.debts.list()).find((x) => String(x.id) === id || String(x.remoteId) === id);
-      if (d && (d.paid || 0) < d.count) await FG.debts.update(d.id, { paid: (d.paid || 0) + 1 });
-    }
+    if (d) await FG.debts.update(d.id, { paid: (d.paid || 0) + 1 });
     return t;
   }
 
@@ -1004,7 +1001,9 @@ window.FG = window.FG || {};
       const t = await FG.tx.get(id);
       if (!t || t.type !== type) fail(404, { error: 'Không tìm thấy giao dịch.' });
       await FG.tx.remove(t.id);
-      return { ok: true, id };
+      // Giống Backend: khoản trả góp bị xóa thì báo khoản nợ vừa được trả lại kỳ
+      const d = t.debtId && (await FG.debts.list()).find((x) => x.id === t.debtId);
+      return { ok: true, id, ...(d ? { bnplCartId: d.remoteId != null ? d.remoteId : d.id } : {}) };
     },
 
     async deposit({ userId, goalId, amount }) {
@@ -1080,7 +1079,7 @@ window.FG = window.FG || {};
             amount: Number(row.amountPerTerm) || 0,
             count,
             paid,
-            firstDue: FG.cashflow.firstDueFromDay(Number(row.dueDayOfMonth) || 1, paid),
+            firstDue: remoteFirstDue(row, paid),
             dueDay: Number(row.dueDayOfMonth) || 1,
             total: Number(row.totalPayable) || 0,
             itemPrice: Number(row.itemPrice) || undefined,

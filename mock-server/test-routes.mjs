@@ -199,12 +199,30 @@ r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJso
 check('thiếu giờ, nguồn tiền, danh mục: 200 (cột NOT NULL có mặc định)', r.status === 200, r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY1' }, linkedBnplCartId: debtId });
 check('trả góp liên kết khoản nợ: 200, còn 2 kỳ, có bnplCartLog', r.status === 200 && rowsOf('bnplCart').find((b) => b.id === debtId).remainingTerms === 2 && rowsOf('bnplCartLog').some((l) => l.bnplCartId === debtId && l.amount === 420000), { r, cart: rowsOf('bnplCart').find((b) => b.id === debtId) });
+const cartNow = () => rowsOf('bnplCart').find((b) => b.id === debtId);
+const pay = (transactionId, linkedBnplCartId = debtId) => call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId }, linkedBnplCartId });
+r = await call(expense, 'DELETE', `/api/transactions/expense?id=${r.data.expense.id}&userId=1`);
+check('xóa khoản trả góp: trả lại kỳ (còn 3), bỏ bnplCartLog, báo bnplCartId', r.status === 200 && r.data.bnplCartId === debtId && cartNow().remainingTerms === 3 && !rowsOf('bnplCartLog').some((l) => l.bnplCartId === debtId), { r, cart: cartNow() });
+r = await pay('PAY1', r.data.bnplCartId);
+check('Hoàn tác (ghi lại với bnplCartId vừa nhận): còn 2 kỳ', r.status === 200 && cartNow().remainingTerms === 2, cartNow());
+await pay('PAY2');
+r = await pay('PAY3');
+check('trả đủ 3 kỳ: paid_off, còn 0', cartNow().debtStatus === 'paid_off' && cartNow().remainingTerms === 0, cartNow());
+r = await call(expense, 'DELETE', `/api/transactions/expense?id=${r.data.expense.id}&userId=1`);
+check('xóa kỳ cuối: active lại, còn 1 kỳ', r.status === 200 && cartNow().debtStatus === 'active' && cartNow().remainingTerms === 1, cartNow());
+r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+check('dashboard: khoản nợ quay lại activeDebts, còn 1 kỳ', r.status === 200 && r.data.activeDebts.some((d) => d.id === debtId && d.remainingTerms === 1), r.data.activeDebts);
+// Kỳ 1 (15/12) và kỳ 2 (15/01) đã trả sớm ngày 13/12 -> kỳ 3 đến hạn 15/02, dự báo không trừ nó vào 15/12
+const tn = r.data.activeDebts.find((d) => d.id === debtId);
+check('dashboard: nextDueDate của khoản trả sớm là 15/02 (không phải 15/12)', tn && tn.nextDueDate === '2027-02-15', tn);
+const tnDays = r.data.cashflow.timeline.filter((p) => p.events.some((e) => e.type === 'EXISTING_DEBT' && /Tai nghe/.test(e.label))).map((p) => p.date);
+check('dự báo 60 ngày không trừ kỳ đã trả trước', tnDays.length === 0, tnDays);
 b0 = bal();
 r = await call(expense, 'PATCH', `/api/transactions/expense?id=${expId}`, { userId: 1, amount: 50000, category: 'Cà phê', transactionDate: VN_TODAY, merchant: 'Cà phê' });
 check('sửa chi 45.000 -> 50.000: số dư −5.000', r.status === 200 && bal() === b0 - 5000, r);
 b0 = bal();
 r = await call(expense, 'DELETE', `/api/transactions/expense?id=${expId}&userId=1`);
-check('xóa chi: số dư +50.000', r.status === 200 && bal() === b0 + 50000, r);
+check('xóa chi thường: số dư +50.000, khoản nợ không đổi (còn 1)', r.status === 200 && bal() === b0 + 50000 && r.data.bnplCartId === undefined && cartNow().remainingTerms === 1, r);
 r = await call(expense, 'DELETE', `/api/transactions/expense?id=${expId}&userId=1`);
 check('xóa lần 2 -> 404', r.status === 404, r);
 b0 = bal();
@@ -216,6 +234,21 @@ check('GET /api/transactions: có khoản thu vừa ghi', r.status === 200 && r.
 b0 = bal();
 r = await call(income, 'DELETE', `/api/transactions/income?id=${incId}&userId=1`);
 check('xóa thu: số dư −500.000', r.status === 200 && bal() === b0 - 500000, r);
+
+console.log('\nHạn kỳ chưa trả tiếp theo (bnplCartLog)');
+const { nextUnpaidDueDate } = await jiti.import(REPO + '/src/lib/finguard/cashflow.ts');
+for (const [args, want, name] of [
+  [[20, '2026-12-13', []], '2026-12-20', 'chưa trả lần nào: ngày 20 gần nhất'],
+  [[20, '2026-12-13', ['2026-12-12']], '2027-01-20', 'trả sớm 12/12 cho kỳ 20/12: kỳ sau 20/01'],
+  [[20, '2026-12-20', ['2026-12-20']], '2027-01-20', 'trả đúng ngày 20/12: kỳ sau 20/01, không phải hôm nay'],
+  [[20, '2026-11-25', ['2026-11-25']], '2026-12-20', 'trả trễ 25/11 cho kỳ 20/11: kỳ sau vẫn 20/12'],
+  [[20, '2026-12-13', ['2026-12-12', '2026-12-12']], '2027-02-20', 'trả sớm 2 kỳ cùng lúc: kỳ sau 20/02'],
+  [[31, '2027-02-27', ['2027-02-26']], '2027-03-31', 'hạn ngày 31, trả 26/02 cho kỳ 28/02: kỳ sau 31/03'],
+  [[20, '2026-12-13', ['2026-09-20']], '2026-12-20', 'trả lần cuối từ tháng 9 (đang trễ): ngày 20 gần nhất'],
+]) {
+  const got = nextUnpaidDueDate(...args);
+  check(`${name} -> ${want}`, got === want, got);
+}
 
 console.log('\nOCR khi Gemini lỗi');
 const ocrRoute = await route('ocr/extract');

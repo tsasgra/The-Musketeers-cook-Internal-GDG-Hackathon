@@ -186,18 +186,15 @@
       );
       const txId = res.expense && res.expense.id;
       await reload(txId);
-      // Hoàn tác chỉ làm được trên máy (Backend chưa có API xóa giao dịch)
-      FG.toast(
-        `Đã ghi trả ${debt.platform} ${num(due.amount)} đ`,
-        !FG.backend.isRemote() && {
-          label: 'Hoàn tác',
-          fn: async () => {
-            await FG.debts.unpay(debt.id, txId);
-            await reload();
-            FG.toast('Đã bỏ lần trả vừa ghi');
-          },
-        }
-      );
+      // Hoàn tác = xóa khoản chi vừa ghi; xóa khoản trả góp thì kỳ được trả lại (trên máy và Backend)
+      FG.toast(`Đã ghi trả ${debt.platform} ${num(due.amount)} đ`, {
+        label: 'Hoàn tác',
+        fn: async () => {
+          await FG.debts.unpay(txId);
+          await reload();
+          FG.toast('Đã bỏ lần trả vừa ghi');
+        },
+      });
     } catch (err) {
       FG.toast(err.message);
       b.disabled = false;

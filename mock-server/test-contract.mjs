@@ -129,9 +129,14 @@ try {
   r = await call('POST', '/api/transactions/expense', { userId: USER_ID, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY' + uniq }, linkedBnplCartId: activeId });
   check('Trả nợ / Trả góp + linkedBnplCartId -> 200', r.status === 200 && r.data.ok, r);
   if (MOCK) {
-    const d = await call('GET', '/api/dashboard?userId=' + USER_ID);
-    const debt = d.data.activeDebts.find((x) => String(x.id) === String(activeId));
-    check('khoản nợ được trừ 1 kỳ (remainingTerms 3 -> 2)', debt && debt.remainingTerms === 2, debt);
+    const debtNow = async () => (await call('GET', '/api/dashboard?userId=' + USER_ID)).data.activeDebts.find((x) => String(x.id) === String(activeId)) || {};
+    const termsLeft = async () => (await debtNow()).remainingTerms;
+    const d2 = await debtNow();
+    check('khoản nợ được trừ 1 kỳ (remainingTerms 3 -> 2), có nextDueDate (hạn kỳ chưa trả tiếp theo)', d2.remainingTerms === 2 && /^\d{4}-\d{2}-\d{2}$/.test(d2.nextDueDate || ''), d2);
+    const del = await call('DELETE', '/api/transactions/expense?id=' + encodeURIComponent(r.data.expense.id) + '&userId=' + encodeURIComponent(USER_ID));
+    check('xóa khoản trả góp: trả lại kỳ (2 -> 3), báo bnplCartId', del.status === 200 && String(del.data.bnplCartId) === String(activeId) && (await termsLeft()) === 3, del);
+    r = await call('POST', '/api/transactions/expense', { userId: USER_ID, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY' + uniq }, linkedBnplCartId: del.data.bnplCartId });
+    check('Hoàn tác (ghi lại với bnplCartId vừa nhận): còn 2 kỳ', r.status === 200 && (await termsLeft()) === 2, r);
   }
 
   console.log('\n5. POST /api/transactions/income');

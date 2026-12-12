@@ -72,11 +72,48 @@ export async function deleteTransaction(kind: TxKind, userId: string | null, id:
   if (!userId) return { status: 400, body: { error: "Thiếu userId hoặc chưa đăng nhập." } };
   if (!validId(id)) return { status: 400, body: { error: "Mã giao dịch không hợp lệ." } };
 
-  const { data: old, error } = await supabaseAdmin.from(kind).delete().eq("id", id).eq("userId", userId).select("id, amount").maybeSingle();
+  const { data: old, error } = await supabaseAdmin.from(kind).delete().eq("id", id).eq("userId", userId).select("*").maybeSingle();
   if (error) throw error;
   if (!old) return { status: 404, body: { error: "Không tìm thấy giao dịch." } };
 
   const amount = Number(old.amount ?? 0);
   await adjustBalance(userId, kind === "expense" ? amount : -amount);
-  return { status: 200, body: { ok: true, id: old.id } };
+  const bnplCartId = kind === "expense" && old.category === "Trả nợ / Trả góp" ? await unpayDebtTerm(userId, amount, String(old.transactionDate)) : null;
+  // bnplCartId: khoản nợ vừa được trả lại kỳ; Hoàn tác gửi lại nó làm linkedBnplCartId
+  return { status: 200, body: { ok: true, id: old.id, ...(bnplCartId != null ? { bnplCartId } : {}) } };
+}
+
+/**
+ * Xóa khoản chi trả góp thì trả lại kỳ mà POST /api/transactions/expense đã trừ (và bỏ dòng bnplCartLog của nó).
+ * Bảng expense không lưu bnplCartId nên tìm log cùng ngày trong các khoản nợ của người dùng, ưu tiên cùng số tiền.
+ * shortcut: sửa ngày của khoản trả góp thì log không đổi theo, xóa sau đó không tìm thấy; thêm cột expense.bnplCartId nếu cần chắc chắn.
+ */
+async function unpayDebtTerm(userId: string, amount: number, date: string) {
+  const { data: carts, error } = await supabaseAdmin.from("bnplCart").select("id, selectedTerm, remainingTerms, debtStatus").eq("userId", userId);
+  if (error) throw error;
+  if (!carts?.length) return null;
+  const { data: logs, error: logError } = await supabaseAdmin
+    .from("bnplCartLog")
+    .select("id, bnplCartId, amount")
+    .in("bnplCartId", carts.map((c) => c.id))
+    .eq("date", date)
+    .order("id", { ascending: false });
+  if (logError) throw logError;
+  const log = logs?.find((l) => Number(l.amount) === amount) ?? logs?.[0];
+  const cart = log && carts.find((c) => String(c.id) === String(log.bnplCartId));
+  if (!log || !cart) return null;
+
+  const { error: delError } = await supabaseAdmin.from("bnplCartLog").delete().eq("id", log.id);
+  if (delError) throw delError;
+  const left = Number(cart.remainingTerms ?? 0);
+  const { error: updateError } = await supabaseAdmin
+    .from("bnplCart")
+    .update({
+      remainingTerms: Math.min(Number(cart.selectedTerm), left + 1),
+      // Kỳ cuối vừa trả làm nó thành paid_off; paid_off vì mua thẳng bằng hũ (còn kỳ) thì giữ nguyên
+      ...(cart.debtStatus === "paid_off" && left === 0 ? { debtStatus: "active" } : {}),
+    })
+    .eq("id", cart.id);
+  if (updateError) throw updateError;
+  return cart.id;
 }

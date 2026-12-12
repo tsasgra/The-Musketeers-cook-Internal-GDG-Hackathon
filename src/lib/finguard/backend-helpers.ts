@@ -6,6 +6,7 @@ import {
   type BnplPlanInput,
   type CashflowSimulationResult,
   type DebtStatus,
+  nextUnpaidDueDate,
 } from "./cashflow";
 import {
   type ExpenseTransaction,
@@ -48,12 +49,28 @@ export async function loadJarReserve(userId: string): Promise<number> {
   return jarReserve(goalsRes.data ?? [], savesRes.data ?? []);
 }
 
+/** Ngày các lần trả kỳ (bnplCartLog) của từng khoản nợ đang trả, để biết hạn kỳ chưa trả tiếp theo. */
+export async function loadDebtPayments(bnplRows: any[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const ids = (bnplRows ?? []).filter((d) => d.debtStatus === "active").map((d) => d.id);
+  if (!ids.length) return out;
+  const { data, error } = await supabaseAdmin.from("bnplCartLog").select("bnplCartId, date").in("bnplCartId", ids);
+  if (error) throw error;
+  for (const r of data ?? []) {
+    const key = String(r.bnplCartId);
+    out.set(key, [...(out.get(key) ?? []), String(r.date)]);
+  }
+  return out;
+}
+
 /**
  * Chuyển dữ liệu thô từ bảng `users` và `bnplCart` trên Supabase
  * sang đúng kiểu UserFinancialProfile mà cashflow.ts và anomaly.ts yêu cầu.
  * currentBalance là số dư khả dụng: users.balance trừ tiền đang để trong hũ (reserve).
+ * payments (loadDebtPayments): khoản nợ đang trả nhận firstDueDate = hạn kỳ chưa trả tiếp theo.
  */
-export function buildUserProfile(userRow: any, bnplRows: any[], reserve = 0): UserFinancialProfile {
+export function buildUserProfile(userRow: any, bnplRows: any[], reserve = 0, payments?: Map<string, string[]>): UserFinancialProfile {
+  const today = getTodayISO();
   const expectedIncomes = Array.isArray(userRow.expectedIncomes) &&
     (userRow.expectedIncomes.length > 0 || Number(userRow.expectedIncome) <= 0)
     ? userRow.expectedIncomes
@@ -90,6 +107,9 @@ export function buildUserProfile(userRow: any, bnplRows: any[], reserve = 0): Us
       amountPerTerm: Number(d.amountPerTerm),
       dueDayOfMonth: Number(d.dueDayOfMonth),
       status: d.debtStatus as DebtStatus,
+      ...(payments && d.debtStatus === "active" && Number.isInteger(Number(d.dueDayOfMonth)) && Number(d.dueDayOfMonth) >= 1 && Number(d.dueDayOfMonth) <= 31
+        ? { firstDueDate: nextUnpaidDueDate(Number(d.dueDayOfMonth), today, payments.get(String(d.id))) }
+        : {}),
     })),
   };
 }
