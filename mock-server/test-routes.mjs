@@ -357,9 +357,10 @@ for (const [args, want, name] of [
 
 console.log('\nOCR khi Gemini lỗi');
 const ocrRoute = await route('ocr/extract');
-const ocrCall = async (mode) => {
+const ocrCall = async (mode, file = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' })) => {
   const fd = new FormData();
-  fd.append('file', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), 'a.jpg');
+  if (typeof file === 'string') fd.append('file', file);
+  else fd.append('file', file, 'a.jpg');
   fd.append('mode', mode);
   const res = await ocrRoute.POST(new NextRequest('http://localhost/api/ocr/extract', { method: 'POST', body: fd }));
   const text = await res.text();
@@ -371,6 +372,12 @@ r = await ocrCall('bnpl');
 check('Gemini không gọi được -> lỗi JSON có thông báo, không sập', r.status >= 400 && r.data && typeof r.data.error === 'string', r);
 r = await ocrCall('abc');
 check('mode sai -> 400', r.status === 400 && typeof r.data.error === 'string', r);
+r = await ocrCall('expense', 'không phải tệp');
+check('file là chữ (không phải tệp) -> 400 (không 500, không gọi Gemini)', r.status === 400 && typeof r.data.error === 'string', r);
+r = await ocrCall('expense', new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+check('tệp không phải ảnh -> 400', r.status === 400 && typeof r.data.error === 'string', r);
+r = await ocrCall('expense', new Blob([new Uint8Array(9 * 1024 * 1024)], { type: 'image/jpeg' }));
+check('ảnh lớn hơn 8 MB -> 413', r.status === 413 && typeof r.data.error === 'string', r);
 
 console.log(`\n${pass} đạt, ${fails.length} lỗi`);
 fails.forEach((f) => console.log('  - ' + f));
