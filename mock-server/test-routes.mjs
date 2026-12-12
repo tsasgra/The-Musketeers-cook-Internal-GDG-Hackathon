@@ -1,0 +1,239 @@
+// Chạy thật code các route trong src/app/api (qua jiti) với supabase-js thật trỏ vào PostgREST giả
+// (mock-server/fake-postgrest.mjs, dựng theo supabase/migrations). Không cần Supabase, không ra mạng.
+//   node mock-server/test-routes.mjs                      -> chạy toàn bộ kịch bản
+//   node mock-server/test-routes.mjs <route nạp hũ khác>  -> đối chứng ngày ghi của một bản route khác
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createDb } from './fake-postgrest.mjs';
+
+const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
+const OLD_DEPOSIT = process.argv[2];
+// jiti có sẵn trong node_modules (phụ thuộc của Tailwind); tìm ngược lên như Node
+let JITI = null;
+for (let dir = REPO; !JITI; ) {
+  const p = join(dir, 'node_modules/jiti/lib/jiti.mjs');
+  if (existsSync(p)) JITI = p;
+  else if (dirname(dir) === dir) throw new Error('Không tìm thấy jiti trong node_modules, hãy chạy npm install');
+  else dir = dirname(dir);
+}
+process.env.NODE_ENV = 'test'; // resolveUserId chỉ nhận userId từ body/query khi không phải production
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://fake-supabase.local';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service-role-key';
+process.env.GEMINI_API_KEY = 'fake-gemini-key';
+process.env.AUTH_SECRET = 'fake-auth-secret-only-for-local-route-tests';
+
+// Đồng hồ giả: 18:30 UTC ngày 12/12 = 01:30 sáng 13/12 giờ Việt Nam
+const RealDate = Date;
+const FIXED = RealDate.parse(process.env.FAKE_NOW || '2026-12-12T18:30:00.000Z');
+class FakeDate extends RealDate {
+  constructor(...a) {
+    if (a.length) super(...a);
+    else super(FIXED);
+  }
+  static now() {
+    return FIXED;
+  }
+}
+globalThis.Date = FakeDate;
+
+const db = createDb({
+  users: [{ id: 1, name: 'Test', email: 'test@example.com', balance: 3000000, minLivingBudget: 300000, estimatedDailySpend: 50000, expectedIncomes: [{ name: 'Lương', amount: 4000000, dayOfMonth: 16 }], fixedExpenseItems: [{ name: 'Phòng', amount: 1200000, dayOfMonth: 15 }] }],
+  goals: [
+    { id: 1, userId: 1, bnplCartId: null, amount: 1000000, name: 'Quỹ dự phòng', createdAt: '2026-12-01', dailySavingAmount: 20000 },
+    { id: 2, userId: 1, bnplCartId: null, amount: 5000000, name: 'Xe đạp', createdAt: '2026-12-01', dailySavingAmount: 50000 },
+  ],
+  saveGoals: [{ id: 1, goalId: 1, userId: 1, amount: 400000, date: '2026-12-01' }],
+});
+globalThis.fetch = db.fetch;
+
+const { createJiti } = await import(pathToFileURL(JITI).href);
+const jiti = createJiti(pathToFileURL(REPO + '/src/index.ts').href, { alias: { '@': REPO + '/src' }, moduleCache: true });
+const { NextRequest } = await jiti.import('next/server');
+const route = (p) => jiti.import(REPO + '/src/app/api/' + p + '/route.ts');
+
+async function call(mod, method, path, body) {
+  const req = new NextRequest('http://localhost' + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const res = await mod[method](req);
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data, text, cookie: res.headers.get('set-cookie') || '' };
+}
+
+let pass = 0;
+const fails = [];
+function check(name, cond, info) {
+  if (cond) pass++;
+  else fails.push(name + ' -> ' + JSON.stringify(info).slice(0, 400));
+  console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${name}`);
+}
+const lastWrite = (table, method = 'POST') => [...db.writes].reverse().find((w) => w.table === table && w.method === method);
+const rowsOf = (t) => db.tables[t];
+const VN_TODAY = '2026-12-13';
+
+if (OLD_DEPOSIT) {
+  // Đối chứng: route nạp hũ bản cũ (date: new Date()) ghi ngày nào lúc 01:30 sáng giờ Việt Nam?
+  const old = await jiti.import(OLD_DEPOSIT);
+  const r = await call(old, 'POST', '/api/goals/deposit', { userId: 1, goalId: 1, amount: 10000 });
+  console.log('Bản cũ:', r.status, 'saveGoals.date =', rowsOf('saveGoals').at(-1).date, '(giờ Việt Nam đang là ngày', VN_TODAY + ')');
+  process.exit(0);
+}
+
+const deposit = await route('goals/deposit');
+const withdraw = await route('goals/withdraw');
+const confirm = await route('bnpl/confirm');
+const goals = await route('goals');
+const dashboard = await route('dashboard');
+const analyze = await route('bnpl/analyze');
+
+console.log('\nNạp / rút hũ (01:30 sáng 13/12 giờ Việt Nam)');
+let r = await call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 1, amount: 100000 });
+check('nạp 100.000: 200, savedAmount 500.000', r.status === 200 && r.data.savedAmount === 500000 && r.data.isCompleted === false, r);
+check('saveGoals.date = ngày giờ Việt Nam (13/12)', rowsOf('saveGoals').at(-1).date === VN_TODAY && rowsOf('saveGoals').at(-1).amount === 100000, rowsOf('saveGoals').at(-1));
+r = await call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 1, amount: 600000 });
+check('nạp quá số còn thiếu -> 400 "chỉ còn thiếu 500.000 đ"', r.status === 400 && /500\.000/.test(r.data.error), r);
+r = await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 1, amount: 50000 });
+check('rút 50.000: 200, savedAmount 450.000', r.status === 200 && r.data.savedAmount === 450000, r);
+check('dòng rút: amount -50.000, date 13/12', rowsOf('saveGoals').at(-1).amount === -50000 && rowsOf('saveGoals').at(-1).date === VN_TODAY, rowsOf('saveGoals').at(-1));
+r = await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 1, amount: 460000 });
+check('rút quá số trong hũ -> 400', r.status === 400 && /450\.000/.test(r.data.error), r);
+r = await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 1, amount: 0 });
+check('rút 0 -> 400', r.status === 400, r);
+r = await call(withdraw, 'POST', '/api/goals/withdraw', { userId: 1, goalId: 999, amount: 1000 });
+check('rút hũ không tồn tại -> 404', r.status === 404, r);
+r = await call(deposit, 'POST', '/api/goals/deposit', { userId: 1, goalId: 2, amount: 3000000 });
+check('nạp quá số dư khả dụng (3.000.000 − 450.000 trong hũ) -> 400 "2.550.000"', r.status === 400 && /2\.550\.000/.test(r.data.error), r);
+
+console.log('\nTạo hũ, xác nhận BNPL');
+r = await call(goals, 'POST', '/api/goals', { userId: 1, name: 'Máy ảnh', targetAmount: 900000, days: 30 });
+check('tạo hũ tay: 201, createdAt 13/12', r.status === 201 && rowsOf('goals').at(-1).createdAt === VN_TODAY, { r, row: rowsOf('goals').at(-1) });
+const shoe = { provider: 'SPAYLATER', itemName: 'Giày', itemPrice: 1200000, totalPayable: 1260000, selectedTerm: 3, amountPerTerm: 420000, dueDayOfMonth: 15, isZeroInterest: false };
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: shoe, decision: 'saving_jar', savingJarOptions: { targetAmount: 1200000, dailySavingAmount: 40000, initialCapital: 100000 } });
+const jar = r.data && r.data.goal;
+check('saving_jar: 200, goal.createdAt 13/12, savedAmount 100.000', r.status === 200 && jar && jar.createdAt === VN_TODAY && jar.savedAmount === 100000, r);
+check('vốn ban đầu: dòng saveGoals 100.000 ngày 13/12', rowsOf('saveGoals').at(-1).goalId === jar.id && rowsOf('saveGoals').at(-1).amount === 100000 && rowsOf('saveGoals').at(-1).date === VN_TODAY, rowsOf('saveGoals').at(-1));
+check('bnplCart của hũ: debtStatus saving_jar, remainingTerms 0', rowsOf('bnplCart').at(-1).debtStatus === 'saving_jar' && rowsOf('bnplCart').at(-1).remainingTerms === 0, rowsOf('bnplCart').at(-1));
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, remainingTerms: 2 }, decision: 'active' });
+const activeId = r.data && r.data.bnplCart && r.data.bnplCart.id;
+check('active còn 2 kỳ: 200, remainingTerms 2', r.status === 200 && r.data.bnplCart.remainingTerms === 2 && r.data.bnplCart.debtStatus === 'active', r);
+for (const [name, plan, decision] of [
+  ['remainingTerms 0', { ...shoe, remainingTerms: 0 }, 'active'],
+  ['remainingTerms 4 (3 kỳ)', { ...shoe, remainingTerms: 4 }, 'active'],
+  ['remainingTerms 1.5', { ...shoe, remainingTerms: 1.5 }, 'active'],
+  ['decision lạ', shoe, 'abc'],
+  ['dueDayOfMonth 0', { ...shoe, dueDayOfMonth: 0 }, 'pending_48h'],
+  ['selectedTerm 0', { ...shoe, selectedTerm: 0 }, 'pending_48h'],
+  ['amountPerTerm âm', { ...shoe, amountPerTerm: -1 }, 'saving_jar'],
+]) {
+  const before = rowsOf('bnplCart').length;
+  r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan, decision });
+  check(`${name} -> 400, không ghi bnplCart`, r.status === 400 && rowsOf('bnplCart').length === before, r);
+}
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: shoe, decision: 'pending_48h' });
+check('pending_48h: 200, cooldownUntil sau 48 giờ', r.status === 200 && r.data.bnplCart.debtStatus === 'pending_48h' && RealDate.parse(r.data.bnplCart.cooldownUntil) - FIXED === 48 * 3600e3, r.data);
+
+console.log('\nĐã mua bằng tiền trong hũ (khóa hũ)');
+r = await call(goals, 'PATCH', `/api/goals?goalId=${jar.id}&userId=1`);
+check('khóa hũ Giày: 200', r.status === 200 && rowsOf('goals').find((g) => g.id === jar.id).isClosed === true, r);
+check('khoản trả góp Giày đang active -> paid_off', rowsOf('bnplCart').find((b) => b.id === activeId).debtStatus === 'paid_off', rowsOf('bnplCart'));
+check('đơn chờ 48 giờ cùng tên không bị đổi', rowsOf('bnplCart').filter((b) => b.debtStatus === 'pending_48h').length === 1, rowsOf('bnplCart'));
+
+console.log('\nDashboard, phân tích');
+r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+const reserve = 450000 + 0 + 0; // hũ 1: 450.000, hũ 2: 0, hũ tạo tay: 0; hũ Giày đã khóa không tính
+check(`dashboard: 200, currentBalance = 3.000.000 − ${reserve.toLocaleString('vi-VN')} trong hũ`, r.status === 200 && r.data.profile.currentBalance === 3000000 - reserve, r.status === 200 ? r.data.profile : r);
+check('dashboard: không có NaN/null lạ trong JSON', r.status === 200 && !/NaN|Infinity/.test(r.text), r.text.slice(0, 200));
+check('dashboard: hũ Giày đã khóa có isClosed, các hũ mở còn trong savingJars', r.status === 200 && Array.isArray(r.data.savingJars) && r.data.savingJars.some((j) => String(j.id ?? j.goalId) === String(jar.id) && j.isClosed === true) && r.data.savingJars.some((j) => String(j.id ?? j.goalId) === '1'), r.status === 200 ? r.data.savingJars : r);
+check('dashboard: khoản Giày đã trả xong không còn trong activeDebts', r.status === 200 && !r.data.activeDebts.some((d) => String(d.id) === String(activeId)), r.status === 200 ? r.data.activeDebts : r);
+r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: { ...shoe, itemName: 'Tai nghe' } });
+check('analyze: 200, timeline 60 ngày, nudge (Gemini bị chặn thì dùng câu của engine)', r.status === 200 && r.data.cashflow.timeline.length === 60 && typeof r.data.nudgeMessage === 'string' && r.data.nudgeMessage.length > 0, r.status === 200 ? { s: r.data.cashflow.status } : r);
+
+console.log('\nĐăng ký / đăng nhập (email có ký tự đại diện của LIKE)');
+const register = process.env.OLD_AUTH ? await jiti.import(process.env.OLD_AUTH + '/register.ts') : await route('auth/register');
+const login = process.env.OLD_AUTH ? await jiti.import(process.env.OLD_AUTH + '/login.ts') : await route('auth/login');
+const reg = (email) => call(register, 'POST', '/api/auth/register', { name: 'Người thử', email, password: 'secret123' });
+const log = (email, password = 'secret123') => call(login, 'POST', '/api/auth/login', { email, password });
+r = await reg('johnxdoe@example.com');
+check('đăng ký johnxdoe@: 200/201', r.status < 300 && r.data.ok !== false, r);
+r = await reg('john_doe@example.com');
+check('đăng ký john_doe@ khi đã có johnxdoe@: không bị báo trùng', r.status < 300, r);
+r = await reg('JohnXDoe@Example.com');
+check('đăng ký lại cùng email khác hoa thường -> 409', r.status === 409, r);
+for (const bad of ['john%', 'a*b@example.com', 'khong-co-a-cong', 'x@y']) {
+  r = await reg(bad);
+  check(`đăng ký "${bad}" -> 400 Email không hợp lệ`, r.status === 400 && /Email không hợp lệ/.test(r.data.error), r);
+}
+r = await log('johnxdoe@example.com');
+check('đăng nhập johnxdoe@: 200, có cookie phiên', r.status === 200 && r.data.ok && /finguard_session=/.test(r.cookie) && r.data.user, r);
+r = await log('JOHN_DOE@EXAMPLE.COM');
+check('đăng nhập JOHN_DOE@ (khác hoa thường): 200, đúng tài khoản john_doe', r.status === 200 && r.data.user && r.data.user.email === 'john_doe@example.com', r);
+for (const probe of ['%', 'john%', 'john_doe@example.co_', '*', '%@example.com']) {
+  r = await log(probe);
+  check(`đăng nhập "${probe}" -> 401 (không 500, không khớp tài khoản khác)`, r.status === 401, r);
+}
+r = await log('johnxdoe@example.com', 'sai-mat-khau');
+check('sai mật khẩu -> 401', r.status === 401, r);
+
+console.log('\nThu chi');
+const bal = () => rowsOf('users').find((u) => u.id === 1).balance;
+const txRoute = await route('transactions');
+const expense = await route('transactions/expense');
+const income = await route('transactions/income');
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, itemName: 'Tai nghe' }, decision: 'active' });
+const debtId = r.data.bnplCart.id;
+let b0 = bal();
+const exp = { isDeduction: true, amount: 45000, merchant: 'Cơm tấm', category: 'Ăn uống', paymentMethod: 'MOMO', transactionDate: VN_TODAY, transactionTime: '12:15', transactionId: 'MM1' };
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: exp });
+const expId = r.data && r.data.expense && r.data.expense.id;
+check('ghi chi 45.000 ngày 13/12: 200, số dư −45.000', r.status === 200 && bal() === b0 - 45000, r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: exp });
+check('trùng transactionId -> 409', r.status === 409, r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, transactionId: 'F1', transactionDate: '2026-12-14' } });
+check('ngày 14/12 (tương lai theo giờ Việt Nam) -> 400 FUTURE_DATE', r.status === 400 && r.data.reason === 'FUTURE_DATE', r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, transactionTime: null, paymentMethod: null, category: null, transactionId: 'N1' } });
+check('thiếu giờ, nguồn tiền, danh mục: 200 (cột NOT NULL có mặc định)', r.status === 200, r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY1' }, linkedBnplCartId: debtId });
+check('trả góp liên kết khoản nợ: 200, còn 2 kỳ, có bnplCartLog', r.status === 200 && rowsOf('bnplCart').find((b) => b.id === debtId).remainingTerms === 2 && rowsOf('bnplCartLog').some((l) => l.bnplCartId === debtId && l.amount === 420000), { r, cart: rowsOf('bnplCart').find((b) => b.id === debtId) });
+b0 = bal();
+r = await call(expense, 'PATCH', `/api/transactions/expense?id=${expId}`, { userId: 1, amount: 50000, category: 'Cà phê', transactionDate: VN_TODAY, merchant: 'Cà phê' });
+check('sửa chi 45.000 -> 50.000: số dư −5.000', r.status === 200 && bal() === b0 - 5000, r);
+b0 = bal();
+r = await call(expense, 'DELETE', `/api/transactions/expense?id=${expId}&userId=1`);
+check('xóa chi: số dư +50.000', r.status === 200 && bal() === b0 + 50000, r);
+r = await call(expense, 'DELETE', `/api/transactions/expense?id=${expId}&userId=1`);
+check('xóa lần 2 -> 404', r.status === 404, r);
+b0 = bal();
+r = await call(income, 'POST', '/api/transactions/income', { userId: 1, incomeJson: { isIncome: true, amount: 500000, sender: 'Mẹ', incomeCategory: 'Gia đình trợ cấp', transactionDate: VN_TODAY, transactionTime: '08:30', transactionId: 'FT1' } });
+const incId = r.data && r.data.income && r.data.income.id;
+check('ghi thu 500.000: số dư +500.000', r.status === 200 && bal() === b0 + 500000, r);
+r = await call(txRoute, 'GET', '/api/transactions?userId=1');
+check('GET /api/transactions: có khoản thu vừa ghi', r.status === 200 && r.data.incomes.some((x) => x.id === incId) && Array.isArray(r.data.expenses), r.status);
+b0 = bal();
+r = await call(income, 'DELETE', `/api/transactions/income?id=${incId}&userId=1`);
+check('xóa thu: số dư −500.000', r.status === 200 && bal() === b0 - 500000, r);
+
+console.log('\nOCR khi Gemini lỗi');
+const ocrRoute = await route('ocr/extract');
+const ocrCall = async (mode) => {
+  const fd = new FormData();
+  fd.append('file', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), 'a.jpg');
+  fd.append('mode', mode);
+  const res = await ocrRoute.POST(new NextRequest('http://localhost/api/ocr/extract', { method: 'POST', body: fd }));
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: res.status, data };
+};
+r = await ocrCall('bnpl');
+check('Gemini không gọi được -> lỗi JSON có thông báo, không sập', r.status >= 400 && r.data && typeof r.data.error === 'string', r);
+r = await ocrCall('abc');
+check('mode sai -> 400', r.status === 400 && typeof r.data.error === 'string', r);
+
+console.log(`\n${pass} đạt, ${fails.length} lỗi`);
+fails.forEach((f) => console.log('  - ' + f));
+process.exit(fails.length ? 1 : 0);
