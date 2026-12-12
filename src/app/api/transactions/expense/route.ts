@@ -4,6 +4,7 @@ import { resolveUserId } from "@/lib/auth";
 import { patchTransaction, deleteTransaction } from "@/lib/finguard/transactions";
 import { parseExpenseOcr, type OcrExpenseJson } from "@/lib/finguard/anomaly";
 import { getTodayISO } from "@/lib/finguard/backend-helpers";
+import { expenseSchema } from "@/lib/finguard/schema";
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,6 +30,17 @@ export async function POST(req: NextRequest) {
     }
 
     const tx = parsed.tx;
+    // Số tiền làm tròn còn > 0; danh mục / nguồn tiền phải nằm trong expenseSchema (bỏ trống thì dùng mặc định)
+    const enumOf = (key: string) => (expenseSchema.properties?.[key]?.enum ?? []) as string[];
+    if (!Number.isSafeInteger(tx.amount) || tx.amount <= 0) {
+      return NextResponse.json({ ok: false, reason: "MISSING_AMOUNT", error: "Số tiền phải lớn hơn 0 đ." }, { status: 400 });
+    }
+    if (tx.category != null && !enumOf("category").includes(tx.category)) {
+      return NextResponse.json({ ok: false, reason: "INVALID_CATEGORY", error: "Danh mục chi tiêu không hợp lệ." }, { status: 400 });
+    }
+    if (tx.paymentMethod != null && !enumOf("paymentMethod").includes(tx.paymentMethod)) {
+      return NextResponse.json({ ok: false, reason: "INVALID_PAYMENT_METHOD", error: "Nguồn tiền không hợp lệ." }, { status: 400 });
+    }
 
     // 2. Lọc trùng giao dịch nếu hóa đơn có mã transactionId
     if (tx.transactionId) {

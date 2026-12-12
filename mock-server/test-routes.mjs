@@ -197,6 +197,15 @@ r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJso
 check('ngày 14/12 (tương lai theo giờ Việt Nam) -> 400 FUTURE_DATE', r.status === 400 && r.data.reason === 'FUTURE_DATE', r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, transactionTime: null, paymentMethod: null, category: null, transactionId: 'N1' } });
 check('thiếu giờ, nguồn tiền, danh mục: 200 (cột NOT NULL có mặc định)', r.status === 200, r);
+const nExp = () => rowsOf('expense').length;
+const ne = nExp();
+b0 = bal();
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 0.4, transactionId: 'Z1' } });
+check('chi 0,4 đ (làm tròn thành 0) -> 400 MISSING_AMOUNT', r.status === 400 && r.data.reason === 'MISSING_AMOUNT' && nExp() === ne, r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, category: 'Đồ ăn vặt', transactionId: 'Z2' } });
+check('danh mục chi không có trong danh sách -> 400 INVALID_CATEGORY', r.status === 400 && r.data.reason === 'INVALID_CATEGORY' && nExp() === ne, r);
+r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, paymentMethod: 'PAYPAL', transactionId: 'Z3' } });
+check('nguồn tiền không có trong danh sách -> 400 INVALID_PAYMENT_METHOD, số dư giữ nguyên', r.status === 400 && r.data.reason === 'INVALID_PAYMENT_METHOD' && nExp() === ne && bal() === b0, r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY1' }, linkedBnplCartId: debtId });
 check('trả góp liên kết khoản nợ: 200, còn 2 kỳ, có bnplCartLog', r.status === 200 && rowsOf('bnplCart').find((b) => b.id === debtId).remainingTerms === 2 && rowsOf('bnplCartLog').some((l) => l.bnplCartId === debtId && l.amount === 420000), { r, cart: rowsOf('bnplCart').find((b) => b.id === debtId) });
 const cartNow = () => rowsOf('bnplCart').find((b) => b.id === debtId);

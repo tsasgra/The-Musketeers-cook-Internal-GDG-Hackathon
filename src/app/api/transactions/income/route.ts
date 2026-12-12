@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     // Danh mục phải nằm trong danh sách (giống PATCH); bỏ trống thì là "Khác"
     const incomeCategory = incomeJson.incomeCategory ?? "Khác";
     if (!(incomeSchema.properties?.incomeCategory?.enum ?? []).includes(incomeCategory)) {
-      return NextResponse.json({ ok: false, reason: "INVALID_CATEGORY" }, { status: 400 });
+      return NextResponse.json({ ok: false, reason: "INVALID_CATEGORY", error: "Danh mục thu nhập không hợp lệ." }, { status: 400 });
     }
     const transactionId = String(incomeJson.transactionId ?? "").trim() || null;
 
