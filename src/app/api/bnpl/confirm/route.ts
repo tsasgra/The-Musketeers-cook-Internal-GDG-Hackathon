@@ -33,8 +33,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Lựa chọn không hợp lệ." }, { status: 400 });
     }
 
-    // Quyết định cho món đang hoãn (hoặc vừa bỏ, để Hoàn tác): sửa chính dòng đó, không thêm dòng mới,
-    // để món đã bỏ/đã chốt không còn trong pending48hList và hoãn tiếp không tạo bản sao
+    // cartId = dòng có sẵn của chính người dùng: món đang hoãn (hoặc vừa bỏ, để Hoàn tác), hay khoản nợ sửa/bỏ ở trang Thiết lập.
+    // Sửa chính dòng đó, không thêm dòng mới: món đã bỏ/đã chốt hết khỏi pending48hList, hoãn tiếp không tạo bản sao.
+    // Dòng saving_jar gắn với hũ (goals.bnplCartId) nên không sửa qua đây.
     let pending: { id: number; debtStatus: string; cooldownUntil: string | null } | null = null;
     if (cartId != null && /^\d+$/.test(String(cartId))) {
       const { data, error } = await supabaseAdmin
@@ -42,13 +43,13 @@ export async function POST(req: NextRequest) {
         .select("id, debtStatus, cooldownUntil")
         .eq("id", cartId)
         .eq("userId", userId)
-        .in("debtStatus", ["pending_48h", "dropped"])
+        .in("debtStatus", ["pending_48h", "dropped", "active", "paid_off"])
         .maybeSingle();
       if (error) throw error;
       pending = data;
     }
     if (decision === "dropped") {
-      if (!pending) return NextResponse.json({ error: "Không tìm thấy món đang hoãn." }, { status: 404 });
+      if (!pending) return NextResponse.json({ error: "Không tìm thấy món đang hoãn hoặc khoản trả góp này." }, { status: 404 });
       const { data, error } = await supabaseAdmin.from("bnplCart").update({ debtStatus: "dropped" }).eq("id", pending.id).select().single();
       if (error) throw error;
       return NextResponse.json({ ok: true, bnplCart: data, goal: null });

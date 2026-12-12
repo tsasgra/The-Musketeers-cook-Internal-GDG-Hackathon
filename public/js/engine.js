@@ -282,9 +282,9 @@ function simulate(
         });
       }
 
-      // 4.4 Trừ các kỳ nợ BNPL cũ đang active đến hạn trong ngày
+      // 4.4 Trừ các kỳ nợ BNPL cũ đang active đến hạn trong ngày (firstDueDate = hạn kỳ chưa trả tiếp theo, nếu biết)
       activeDebts.forEach((debt, idx) => {
-        if (termsLeft[idx] > 0 && isSameDayOfMonth(date, debt.dueDayOfMonth)) {
+        if (termsLeft[idx] > 0 && (!debt.firstDueDate || dateStr >= debt.firstDueDate) && isSameDayOfMonth(date, debt.dueDayOfMonth)) {
           balance -= debt.amountPerTerm;
           termsLeft[idx] -= 1;
           events.push({

@@ -749,6 +749,8 @@ window.FG = window.FG || {};
     amountPerTerm: r.amountPerTerm,
     dueDayOfMonth: r.dueDayOfMonth,
     status: r.debtStatus,
+    // giống buildUserProfile: khoản đang trả bắt đầu trừ từ hạn kỳ chưa trả tiếp theo (đã trả sớm thì là kỳ sau)
+    ...(r.nextDueDate ? { firstDueDate: r.nextDueDate } : {}),
   });
 
   // UserFinancialProfile (= buildUserProfile của Backend) + ExpenseTransaction[] 120 ngày (= mapExpenseRows)
@@ -1078,7 +1080,7 @@ window.FG = window.FG || {};
           const count = Math.max(1, Number(row.selectedTerm) || 1);
           const paid = Math.max(0, count - remaining);
           const next = {
-            provider: FG.provider(row.provider),
+            platform: FG.provider(row.provider),
             item: row.itemName || '',
             amount: Number(row.amountPerTerm) || 0,
             count,

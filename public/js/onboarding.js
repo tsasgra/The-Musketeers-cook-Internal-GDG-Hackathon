@@ -204,6 +204,7 @@
     if (k === 'amount') d.amount = FG.money.parse(e.target.value);
     else if (k === 'count' || k === 'paid') d[k] = Number(e.target.value);
     else d[k] = e.target.value;
+    if (k === 'amount' || k === 'count') delete d.total; // tổng cũ (đọc từ ảnh / Backend) không còn đúng: tính lại = mỗi kỳ × số kỳ
     if (k === 'count') {
       d.paid = Math.min(d.paid, d.count - 1);
       renderDebts();
@@ -229,7 +230,7 @@
     });
   });
   $('addDebt').addEventListener('click', () => {
-    const d = { key: key(), platform: FG.PLATFORMS[0], item: '', amount: 0, count: 3, paid: 0, next: FG.cashflow.firstDueFor(15), source: 'manual' };
+    const d = { key: key(), platform: FG.PLATFORMS[0], item: '', amount: 0, count: 3, paid: 0, next: FG.cashflow.firstDueAfter(15), source: 'manual' }; // giống Backend: ngày 15 gần nhất sau hôm nay
     debts.push(d);
     renderDebts([d.key]);
     $('debtList').querySelector(`[data-key="${d.key}"] [data-f=item]`).focus();
@@ -297,7 +298,11 @@
   }
   // Ngày "kỳ tới" có thể bị xóa trống hoặc gõ dở: chỉ tính lịch trả khi là ngày hợp lệ
   const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(FG.date.parse(s));
+  const debtSig = (d) => [d.platform, d.item, d.amount, d.count, d.paid, d.next].join('|');
+  // Ngày N hằng tháng theo "Kỳ tới đến hạn"; hạn ngày 31 mà kỳ tới rơi vào tháng 30 ngày: không đổi ngày thì giữ 31
+  const dueDayOf = (d) => (d.dueDay && d.orig && d.orig.endsWith('|' + d.next) ? d.dueDay : FG.date.parse(d.next).getDate());
   const toDebt = (d) => ({
+    ...(validDate(d.next) ? { dueDay: dueDayOf(d) } : {}),
     id: d.id,
     platform: d.platform,
     item: d.item,
@@ -306,7 +311,7 @@
     paid: d.paid,
     firstDue: validDate(d.next) ? FG.cashflow.dueDate(d.next, -d.paid) : null,
     source: d.source,
-    ...(d.total ? { total: d.total } : {}),
+    total: d.total || d.amount * d.count,
     ...(d.itemPrice ? { itemPrice: d.itemPrice } : {}),
   });
 
@@ -359,28 +364,44 @@
     btn.disabled = true;
     btn.textContent = 'Đang lưu…';
     try {
+      const remote = FG.backend.isRemote();
+      const planOf = (d, data) => ({
+        provider: FG.providerCode(d.platform),
+        itemName: d.item || null,
+        totalPayable: d.total || d.amount * d.count,
+        ...(d.itemPrice ? { itemPrice: d.itemPrice } : {}),
+        selectedTerm: d.count,
+        remainingTerms: d.count - d.paid,
+        amountPerTerm: d.amount,
+        dueDayOfMonth: dueDayOf(d),
+        firstDueDate: data.firstDue,
+      });
+      // Khoản đã có trên Backend: sửa/bỏ chính dòng bnplCart đó (cartId), không thì lần tải sau Backend ghi đè lại
+      const send = async (body) => {
+        try {
+          return await FG.api.request('POST', '/api/bnpl/confirm', { userId: FG.backend.userId(), ...body });
+        } catch (err) {
+          if (err.status !== 404) throw err; // bỏ khoản mà Backend không còn: chỉ cần bỏ trên máy
+          return null;
+        }
+      };
+      const before = await FG.debts.list();
       await FG.profile.save(collect());
-      for (const id of removed) await FG.debts.remove(id);
+      for (const id of removed) {
+        const old = before.find((x) => x.id === id);
+        if (remote && old && old.remoteId != null) await send({ cartId: old.remoteId, decision: 'dropped' });
+        await FG.debts.remove(id);
+      }
       for (const d of debts) {
         const data = toDebt(d);
-        if (d.id) await FG.debts.update(d.id, data);
-        else if (!FG.backend.isRemote()) await FG.debts.add(data);
+        if (!remote) await (d.id ? FG.debts.update(d.id, data) : FG.debts.add(data));
         // Khoản mới khi có Backend: POST /api/bnpl/confirm "active" (bản sao trên máy do FG.backend ghi)
-        else
-          await FG.backend.confirmBnpl(
-            {
-              provider: FG.providerCode(d.platform),
-              itemName: d.item || null,
-              totalPayable: d.total || d.amount * d.count,
-              ...(d.itemPrice ? { itemPrice: d.itemPrice } : {}),
-              selectedTerm: d.count,
-              remainingTerms: d.count - d.paid,
-              amountPerTerm: d.amount,
-              dueDayOfMonth: FG.date.parse(d.next).getDate(),
-              firstDueDate: data.firstDue,
-            },
-            'active'
-          );
+        else if (!d.id) await FG.backend.confirmBnpl(planOf(d, data), 'active');
+        else if (d.orig === debtSig(d) && d.remoteId != null) await FG.debts.update(d.id, data);
+        else {
+          const res = await send({ cartId: d.remoteId, decision: 'active', plan: planOf(d, data) });
+          await FG.debts.update(d.id, { ...data, ...(res && res.bnplCart ? { remoteId: res.bnplCart.id } : {}) });
+        }
       }
       sessionStorage.removeItem(STEP_KEY);
       sessionStorage.setItem('fg_flash', firstRun ? 'Đã lưu thiết lập. Đây là dự báo 30 ngày tới của bạn.' : 'Đã lưu thiết lập tài chính');
@@ -421,7 +442,9 @@
       .filter((d) => d.paid < d.count)
       .map((d) => {
         const nd = d.firstDue ? FG.cashflow.nextDue(d) : null;
-        return { key: key(), id: d.id, platform: d.platform, item: d.item, amount: d.amount, count: d.count, paid: d.paid, next: nd ? nd.date : '', source: d.source, total: d.total, itemPrice: d.itemPrice };
+        const row = { key: key(), id: d.id, platform: d.platform, item: d.item, amount: d.amount, count: d.count, paid: d.paid, next: nd ? nd.date : '', source: d.source, total: d.total, itemPrice: d.itemPrice };
+        // Bản gốc để biết khoản nào bị sửa (chỉ khoản đó mới gửi lên Backend) và giữ ngày N hằng tháng khi không đổi ngày
+        return { ...row, remoteId: d.remoteId, dueDay: d.dueDay, orig: debtSig(row) };
       });
     renderFixed();
     renderIncomes();

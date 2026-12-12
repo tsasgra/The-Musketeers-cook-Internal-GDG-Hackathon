@@ -29,14 +29,6 @@ window.FG = window.FG || {};
     return dues(debt).find((d) => !d.paid) || null;
   }
 
-  // Ngày đến hạn đầu tiên khi mua hôm nay với hạn "ngày N hàng tháng": nếu còn ít hơn 5 ngày thì sang tháng sau
-  function firstDueFor(dueDay, today) {
-    const t = FG.date.parse(today || FG.date.today());
-    let cand = iso(t.getFullYear(), t.getMonth(), dueDay);
-    if (FG.date.parse(cand) - t < 5 * 864e5) cand = iso(t.getFullYear(), t.getMonth() + 1, dueDay);
-    return cand;
-  }
-
   // Kỳ đầu của đơn mới theo engine cashflow.ts của Backend: ngày đến hạn gần nhất SAU hôm nay
   function firstDueAfter(dueDay, today) {
     const t = today || FG.date.today();
@@ -156,7 +148,7 @@ window.FG = window.FG || {};
     return evs.sort((a, b) => a.amount - b.amount);
   }
 
-  FG.cashflow = { incomesOf, dues, nextDue, dueDate, firstDueFor, firstDueAfter, firstDueFromDay, dailySpend, upcoming, forecast, causes };
+  FG.cashflow = { incomesOf, dues, nextDue, dueDate, firstDueAfter, firstDueFromDay, dailySpend, upcoming, forecast, causes };
   FG.STATUS = {
     safe: { label: 'An toàn', cls: 'is-safe' },
     warning: { label: 'Cần chú ý', cls: 'is-warn' },

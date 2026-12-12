@@ -255,6 +255,17 @@ check('đổi khoản trả góp sang "Mua sắm": trả lại kỳ (còn 3), b�
 r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 420000, category: 'Trả nợ / Trả góp', transactionDate: VN_TODAY, merchant: 'Shopee' });
 check('đổi lại sang trả góp: không tự trừ kỳ (không biết khoản nợ nào)', r.status === 200 && bag().remainingTerms === 3, bag());
 
+console.log('\nTrang Thiết lập: sửa / bỏ khoản nợ đang trả (cartId)');
+const nBefore = rowsOf('bnplCart').length;
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: bagId, decision: 'active', plan: { ...shoe, itemName: 'Ba lô mới', amountPerTerm: 500000, totalPayable: 1500000, remainingTerms: 2, dueDayOfMonth: 25 } });
+check('sửa khoản nợ: chính dòng đó đổi tiền/kỳ/ngày, không thêm dòng', r.status === 200 && r.data.bnplCart.id === bagId && bag().itemName === 'Ba lô mới' && bag().amountPerTerm === 500000 && bag().remainingTerms === 2 && bag().dueDayOfMonth === 25 && bag().debtStatus === 'active' && rowsOf('bnplCart').length === nBefore, bag());
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: bagId, decision: 'dropped' });
+r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+check('bỏ khoản nợ: dropped, hết khỏi activeDebts và dự báo', bag().debtStatus === 'dropped' && !r.data.activeDebts.some((d) => d.id === bagId) && !r.data.cashflow.timeline.some((p) => p.events.some((e) => /Ba lô/.test(e.label))), bag());
+const jarCart = rowsOf('bnplCart').find((b) => b.debtStatus === 'saving_jar');
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: jarCart.id, decision: 'dropped' });
+check('dòng của hũ (saving_jar) không bỏ được qua cartId -> 404', r.status === 404 && jarCart.debtStatus === 'saving_jar', r);
+
 console.log('\nHàng chờ 48 giờ: quyết định sửa chính dòng đang hoãn (cartId)');
 const coat = { ...shoe, itemName: 'Áo khoác' };
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: coat, decision: 'pending_48h' });
@@ -276,10 +287,10 @@ check('hoãn tiếp: chạy lại 48 giờ trên chính dòng đó, không thêm
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'active', plan: coat });
 check('chốt món đang hoãn: dòng đó thành active 3 kỳ, không thêm dòng', r.status === 200 && r.data.bnplCart.id === pId && pRow().debtStatus === 'active' && pRow().remainingTerms === 3 && pRow().cooldownUntil === null && nCarts() === n0, pRow());
 check('chốt món đang hoãn: hết trong pending48hList', !(await pendingIds()).includes(pId));
-r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'dropped' });
-check('bỏ món đã chốt -> 404, khoản nợ giữ nguyên', r.status === 404 && pRow().debtStatus === 'active', { r, row: pRow() });
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 2, cartId: pId, decision: 'dropped' });
-check('bỏ món của người khác -> 404', r.status === 404 && pRow().debtStatus === 'active', r);
+check('bỏ khoản của người khác -> 404, khoản nợ giữ nguyên', r.status === 404 && pRow().debtStatus === 'active', { r, row: pRow() });
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 2, cartId: pId, decision: 'active', plan: coat });
+check('sửa khoản của người khác: không đụng dòng đó (thêm dòng mới cho người gửi)', r.status === 200 && r.data.bnplCart.id !== pId && pRow().userId === 1, { r, row: pRow() });
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: 'abc', decision: 'dropped' });
 check('cartId không phải số -> 404 (không 500)', r.status === 404, r);
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, decision: 'active' });
