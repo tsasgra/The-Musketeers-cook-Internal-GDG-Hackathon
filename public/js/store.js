@@ -764,8 +764,8 @@ window.FG = window.FG || {};
       profile: {
         currentBalance: FG.calc.available(FG.auth.currentUser(), txs, goals),
         minLivingBudget: profile.buffer || 0,
-        // Backend chưa có cột này (buildUserProfile chưa truyền): bản giả lập tính từ "chi sinh hoạt/tháng" ở trang Thiết lập
-        estimatedDailySpend: Math.round((profile.livingMonthly || 0) / 30),
+        // giống dailyLivingSpend của Backend: theo "chi sinh hoạt/tháng"; chưa khai báo thì trung bình 30 ngày qua
+        estimatedDailySpend: FG.cashflow.dailySpend(profile, txs),
         expectedIncomes: FG.cashflow.incomesOf(profile).map((x) => ({ name: x.name, amount: x.amount, dayOfMonth: x.dayOfMonth })),
         fixedExpenses: (profile.fixed || []).map((f) => ({ name: f.name, amount: f.amount, dayOfMonth: f.day })),
         existingDebts: rows.map(planOf),

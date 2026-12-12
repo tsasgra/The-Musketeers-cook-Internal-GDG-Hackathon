@@ -63,6 +63,24 @@ export async function jarSavedUpTo(goalId: number, upToSaveId: number): Promise<
   return (data ?? []).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
 }
 
+// Danh mục chi sinh hoạt (= VARIABLE của public/js/cashflow.js: food, coffee, transport, shopping, entertainment, health, other-expense)
+const LIVING_CATEGORIES = ["Ăn uống", "Cà phê", "Di chuyển / Xăng xe", "Mua sắm", "Giải trí", "Y tế", "Khác"];
+
+/**
+ * Chi sinh hoạt mỗi ngày cho dự báo: theo "Chi sinh hoạt mỗi tháng" ở trang Thiết lập (users.estimatedDailySpend);
+ * chưa khai báo (0) thì lấy trung bình 30 ngày qua của các khoản chi sinh hoạt, giống FG.cashflow.dailySpend trên trình duyệt.
+ */
+export function dailyLivingSpend(declared: number, expenseRows: any[], todayISO: string): number {
+  if (declared > 0) return declared;
+  const from = new Date(`${todayISO}T00:00:00.000Z`);
+  from.setUTCDate(from.getUTCDate() - 30);
+  const fromISO = from.toISOString().slice(0, 10);
+  const sum = (expenseRows ?? [])
+    .filter((r) => String(r.transactionDate) > fromISO && LIVING_CATEGORIES.includes(r.category))
+    .reduce((a, r) => a + Number(r.amount ?? 0), 0);
+  return Math.round(sum / 30);
+}
+
 /** Ngày các lần trả kỳ (bnplCartLog) của từng khoản nợ đang trả, để biết hạn kỳ chưa trả tiếp theo. */
 export async function loadDebtPayments(bnplRows: any[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();

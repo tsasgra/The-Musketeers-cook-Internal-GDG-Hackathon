@@ -387,6 +387,25 @@ for (const [args, want, name] of [
   check(`${name} -> ${want}`, got === want, got);
 }
 
+console.log('\nChi sinh hoạt chưa khai báo: chia trung bình 30 ngày qua cho từng ngày');
+{
+  const u1 = rowsOf('users').find((u) => u.id === 1);
+  const declared = u1.estimatedDailySpend;
+  u1.estimatedDailySpend = 0;
+  const LIVING = ['Ăn uống', 'Cà phê', 'Di chuyển / Xăng xe', 'Mua sắm', 'Giải trí', 'Y tế', 'Khác'];
+  const from = '2026-11-13'; // 13/12 − 30 ngày
+  const want = Math.round(rowsOf('expense').filter((e) => e.userId === 1 && e.transactionDate > from && LIVING.includes(e.category)).reduce((a, e) => a + e.amount, 0) / 30);
+  const living = (tl) => tl.slice(1, 4).map((p) => p.events.filter((e) => e.type === 'DAILY_LIVING').reduce((a, e) => a + e.amount, 0));
+  r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+  check(`dashboard: chưa khai báo -> mỗi ngày trừ ${want} đ (trung bình 30 ngày), không đi ngang`, want > 0 && living(r.data.cashflow.timeline).every((v) => v === -want), { want, got: living(r.data.cashflow.timeline) });
+  r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: { ...shoe, itemName: 'Tai nghe' } });
+  check('analyze: cùng cách tính chi sinh hoạt', r.status === 200 && living(r.data.cashflow.timeline).every((v) => v === -want), living(r.data.cashflow.timeline));
+  u1.estimatedDailySpend = 50000;
+  r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+  check('dashboard: đã khai báo 50.000/ngày -> dùng đúng số đó', living(r.data.cashflow.timeline).every((v) => v === -50000), living(r.data.cashflow.timeline));
+  u1.estimatedDailySpend = declared;
+}
+
 console.log('\nOCR khi Gemini lỗi');
 const ocrRoute = await route('ocr/extract');
 const ocrCall = async (mode, file = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' })) => {

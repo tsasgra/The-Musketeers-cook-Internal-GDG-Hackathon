@@ -8,6 +8,7 @@ import {
   getTodayISO,
   loadJarReserve,
   loadDebtPayments,
+  dailyLivingSpend,
 } from "@/lib/finguard/backend-helpers";
 import { runCashflowEngine, type BnplPlanInput } from "@/lib/finguard/cashflow";
 import { analyzeFinancialHealth } from "@/lib/finguard/anomaly";
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
 
     // 4. Map dữ liệu sang chuẩn đầu vào của Engine
     const profile = buildUserProfile(userRes.data, bnplRes.data ?? [], reserve, await loadDebtPayments(bnplRes.data ?? []));
+    profile.estimatedDailySpend = dailyLivingSpend(profile.estimatedDailySpend ?? 0, expenseRes.data ?? [], todayISO);
     const transactions = mapExpenseRows(expenseRes.data ?? []);
 
     // 5. Chạy tuần tự: cashflow.ts TRƯỚC -> anomaly.ts SAU

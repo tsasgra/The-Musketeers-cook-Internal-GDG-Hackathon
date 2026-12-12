@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { buildUserProfile, mapExpenseRows, getTodayISO, jarReserve, loadDebtPayments } from "@/lib/finguard/backend-helpers";
+import { buildUserProfile, mapExpenseRows, getTodayISO, jarReserve, loadDebtPayments, dailyLivingSpend } from "@/lib/finguard/backend-helpers";
 import { runCashflowEngine, type BnplPlanInput } from "@/lib/finguard/cashflow";
 import { analyzeFinancialHealth } from "@/lib/finguard/anomaly";
 
@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
 
     const bnplRows = bnplRes.data ?? [];
     const profile = buildUserProfile(userRes.data, bnplRows, jarReserve(goalsRes.data ?? [], saveGoalsRes.data ?? []), await loadDebtPayments(bnplRows));
+    profile.estimatedDailySpend = dailyLivingSpend(profile.estimatedDailySpend ?? 0, expenseRes.data ?? [], todayISO);
     const transactions = mapExpenseRows(expenseRes.data ?? []);
 
     // 2. Truyền một đơn BNPL rỗng hợp lệ để lấy Baseline 60 ngày và đánh giá sức khỏe tổng thể
