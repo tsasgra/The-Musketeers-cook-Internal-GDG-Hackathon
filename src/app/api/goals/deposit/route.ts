@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { loadJarReserve } from "@/lib/finguard/backend-helpers";
+import { getTodayISO, loadJarReserve } from "@/lib/finguard/backend-helpers";
 
 export async function POST(req: NextRequest) {
   try {
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
       goalId: goal.id,
       userId,
       amount: depositAmount,
-      date: new Date()
+      date: getTodayISO(),
     });
 
     if (saveError) throw saveError;

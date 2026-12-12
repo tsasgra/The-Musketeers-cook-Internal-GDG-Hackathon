@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
           name: plan.itemName || `Hũ tích lũy (${plan.provider})`,
           amount: targetAmount,
           dailySavingAmount,
-          createdAt: new Date()
+          createdAt: getTodayISO(),
         })
         .select()
         .single();

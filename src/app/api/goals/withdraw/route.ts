@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
+import { getTodayISO } from "@/lib/finguard/backend-helpers";
 
 // Rút tiền khỏi Hũ tích lũy: ghi một dòng âm vào saveGoals (không rút quá số đang có trong hũ)
 export async function POST(req: NextRequest) {
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
       goalId: goal.id,
       userId,
       amount: -withdrawAmount,
-      date: new Date(),
+      date: getTodayISO(),
     });
     if (saveError) throw saveError;
 
