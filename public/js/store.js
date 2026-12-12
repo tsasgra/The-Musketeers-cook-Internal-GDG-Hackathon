@@ -282,7 +282,11 @@ window.FG = window.FG || {};
       const i = all.findIndex((t) => t.id === id);
       if (i < 0) throw new Error('Không tìm thấy giao dịch này. Có thể nó đã bị xóa.');
       all[i] = { ...all[i], ...clean(data) };
+      // Khoản trả góp đổi sang danh mục khác (hoặc thành khoản thu): không còn là lần trả nợ, trả lại kỳ (giống Backend)
+      const debtId = all[i].debtId;
+      if (debtId && (all[i].type !== 'expense' || all[i].category !== 'installment')) delete all[i].debtId;
       write(K.tx(uid()), all);
+      if (debtId && !all[i].debtId) shiftPaid(debtId, -1);
       return all[i];
     },
     async remove(id) {

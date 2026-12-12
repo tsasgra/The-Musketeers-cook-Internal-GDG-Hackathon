@@ -46,6 +46,7 @@ export function parseTxPatch(body: Record<string, unknown>, kind: TxKind) {
 }
 
 const validId = (id: string | null): id is string => !!id && /^\d+$/.test(id);
+const DEBT_CATEGORY = "Trả nợ / Trả góp"; // khoản chi trả một kỳ nợ (POST expense với linkedBnplCartId ghi bnplCartLog)
 
 /** PATCH /api/transactions/<kind>?id= : sửa giao dịch và bù chênh lệch vào users.balance. */
 export async function patchTransaction(kind: TxKind, userId: string | null, id: string | null, body: Record<string, unknown>) {
@@ -54,7 +55,7 @@ export async function patchTransaction(kind: TxKind, userId: string | null, id: 
   const parsed = parseTxPatch(body, kind);
   if (!parsed.ok) return { status: 400, body: { ok: false, reason: parsed.reason } };
 
-  const { data: old, error: findError } = await supabaseAdmin.from(kind).select("id, amount").eq("id", id).eq("userId", userId).maybeSingle();
+  const { data: old, error: findError } = await supabaseAdmin.from(kind).select("*").eq("id", id).eq("userId", userId).maybeSingle();
   if (findError) throw findError;
   if (!old) return { status: 404, body: { error: "Không tìm thấy giao dịch." } };
 
@@ -64,6 +65,24 @@ export async function patchTransaction(kind: TxKind, userId: string | null, id: 
   // Chi: số mới lớn hơn thì số dư giảm thêm. Thu: số mới lớn hơn thì số dư tăng thêm.
   const diff = parsed.amount - Number(old.amount ?? 0);
   await adjustBalance(userId, kind === "expense" ? -diff : diff);
+
+  // Khoản trả góp: dòng bnplCartLog đi theo ngày/số tiền mới (hạn kỳ sau tính từ ngày trả, xóa sau đó tìm theo ngày);
+  // đổi sang danh mục khác thì không còn là lần trả nợ: trả lại kỳ
+  if (kind === "expense" && old.category === DEBT_CATEGORY) {
+    const oldAmount = Number(old.amount ?? 0);
+    const oldDate = String(old.transactionDate);
+    if (parsed.patch.category !== DEBT_CATEGORY) await unpayDebtTerm(userId, oldAmount, oldDate);
+    else if (oldAmount !== parsed.amount || oldDate !== parsed.patch.transactionDate) {
+      const hit = await findDebtLog(userId, oldAmount, oldDate);
+      if (hit) {
+        const { error: logError } = await supabaseAdmin
+          .from("bnplCartLog")
+          .update({ amount: parsed.amount, date: parsed.patch.transactionDate })
+          .eq("id", hit.log.id);
+        if (logError) throw logError;
+      }
+    }
+  }
   return { status: 200, body: { ok: true, [kind]: saved } };
 }
 
@@ -78,17 +97,17 @@ export async function deleteTransaction(kind: TxKind, userId: string | null, id:
 
   const amount = Number(old.amount ?? 0);
   await adjustBalance(userId, kind === "expense" ? amount : -amount);
-  const bnplCartId = kind === "expense" && old.category === "Trả nợ / Trả góp" ? await unpayDebtTerm(userId, amount, String(old.transactionDate)) : null;
+  const bnplCartId = kind === "expense" && old.category === DEBT_CATEGORY ? await unpayDebtTerm(userId, amount, String(old.transactionDate)) : null;
   // bnplCartId: khoản nợ vừa được trả lại kỳ; Hoàn tác gửi lại nó làm linkedBnplCartId
   return { status: 200, body: { ok: true, id: old.id, ...(bnplCartId != null ? { bnplCartId } : {}) } };
 }
 
 /**
- * Xóa khoản chi trả góp thì trả lại kỳ mà POST /api/transactions/expense đã trừ (và bỏ dòng bnplCartLog của nó).
- * Bảng expense không lưu bnplCartId nên tìm log cùng ngày trong các khoản nợ của người dùng, ưu tiên cùng số tiền.
- * shortcut: sửa ngày của khoản trả góp thì log không đổi theo, xóa sau đó không tìm thấy; thêm cột expense.bnplCartId nếu cần chắc chắn.
+ * Dòng bnplCartLog của một khoản chi trả góp. Bảng expense không lưu bnplCartId nên tìm log cùng ngày
+ * trong các khoản nợ của người dùng, ưu tiên cùng số tiền (PATCH giữ ngày/số tiền của log khớp với khoản chi).
+ * shortcut: hai lần trả cùng ngày cùng số tiền cho hai khoản nợ khác nhau có thể bị lấy nhầm; thêm cột expense.bnplCartId nếu cần chắc chắn.
  */
-async function unpayDebtTerm(userId: string, amount: number, date: string) {
+async function findDebtLog(userId: string, amount: number, date: string) {
   const { data: carts, error } = await supabaseAdmin.from("bnplCart").select("id, selectedTerm, remainingTerms, debtStatus").eq("userId", userId);
   if (error) throw error;
   if (!carts?.length) return null;
@@ -101,7 +120,14 @@ async function unpayDebtTerm(userId: string, amount: number, date: string) {
   if (logError) throw logError;
   const log = logs?.find((l) => Number(l.amount) === amount) ?? logs?.[0];
   const cart = log && carts.find((c) => String(c.id) === String(log.bnplCartId));
-  if (!log || !cart) return null;
+  return log && cart ? { log, cart } : null;
+}
+
+/** Xóa khoản chi trả góp (hoặc đổi nó sang danh mục khác) thì trả lại kỳ mà POST /api/transactions/expense đã trừ. */
+async function unpayDebtTerm(userId: string, amount: number, date: string) {
+  const hit = await findDebtLog(userId, amount, date);
+  if (!hit) return null;
+  const { log, cart } = hit;
 
   const { error: delError } = await supabaseAdmin.from("bnplCartLog").delete().eq("id", log.id);
   if (delError) throw delError;

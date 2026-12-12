@@ -69,7 +69,7 @@ let pass = 0;
 const fails = [];
 function check(name, cond, info) {
   if (cond) pass++;
-  else fails.push(name + ' -> ' + JSON.stringify(info).slice(0, 400));
+  else fails.push(name + ' -> ' + String(JSON.stringify(info)).slice(0, 400));
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${name}`);
 }
 const lastWrite = (table, method = 'POST') => [...db.writes].reverse().find((w) => w.table === table && w.method === method);
@@ -234,6 +234,26 @@ check('GET /api/transactions: có khoản thu vừa ghi', r.status === 200 && r.
 b0 = bal();
 r = await call(income, 'DELETE', `/api/transactions/income?id=${incId}&userId=1`);
 check('xóa thu: số dư −500.000', r.status === 200 && bal() === b0 - 500000, r);
+
+console.log('\nSửa khoản trả góp: bnplCartLog đi theo');
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, itemName: 'Ba lô', dueDayOfMonth: 20 }, decision: 'active' });
+const bagId = r.data.bnplCart.id;
+const bag = () => rowsOf('bnplCart').find((b) => b.id === bagId);
+const bagLogs = () => rowsOf('bnplCartLog').filter((l) => l.bnplCartId === bagId);
+const bagNext = async () => (await call(dashboard, 'GET', '/api/dashboard?userId=1')).data.activeDebts.find((d) => d.id === bagId).nextDueDate;
+const payBag = async (transactionId) => (await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId }, linkedBnplCartId: bagId })).data.expense.id;
+let bagPay = await payBag('BAG1');
+check('trả kỳ Ba lô hôm nay (13/12, hạn 20/12): còn 2 kỳ, kỳ sau 20/01', bag().remainingTerms === 2 && bagLogs().length === 1 && (await bagNext()) === '2027-01-20', { cart: bag(), logs: bagLogs() });
+r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 430000, category: 'Trả nợ / Trả góp', transactionDate: '2026-12-01', merchant: 'SPayLater' });
+check('sửa ngày 01/12, số tiền 430.000: log đi theo, vẫn còn 2 kỳ', r.status === 200 && bagLogs().length === 1 && bagLogs()[0].date === '2026-12-01' && Number(bagLogs()[0].amount) === 430000 && bag().remainingTerms === 2, bagLogs());
+check('sau khi sửa: lần trả 01/12 tính cho kỳ 20/11, kỳ chưa trả là 20/12', (await bagNext()) === '2026-12-20');
+r = await call(expense, 'DELETE', `/api/transactions/expense?id=${bagPay}&userId=1`);
+check('xóa khoản đã sửa ngày: vẫn trả lại kỳ (còn 3), bỏ log', r.status === 200 && r.data.bnplCartId === bagId && bag().remainingTerms === 3 && bagLogs().length === 0, { r, cart: bag() });
+bagPay = await payBag('BAG2');
+r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 420000, category: 'Mua sắm', transactionDate: VN_TODAY, merchant: 'Shopee' });
+check('đổi khoản trả góp sang "Mua sắm": trả lại kỳ (còn 3), bỏ log', r.status === 200 && bag().remainingTerms === 3 && bagLogs().length === 0, { cart: bag(), logs: bagLogs() });
+r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 420000, category: 'Trả nợ / Trả góp', transactionDate: VN_TODAY, merchant: 'Shopee' });
+check('đổi lại sang trả góp: không tự trừ kỳ (không biết khoản nợ nào)', r.status === 200 && bag().remainingTerms === 3, bag());
 
 console.log('\nHàng chờ 48 giờ: quyết định sửa chính dòng đang hoãn (cartId)');
 const coat = { ...shoe, itemName: 'Áo khoác' };
