@@ -638,6 +638,22 @@ window.FG = window.FG || {};
         return { date: t.date, balance: t.balance, income: sum(1), expense: sum(-1), events };
       });
       if (!series.length) throw new Error('Backend chưa trả về dự báo dòng tiền.');
+      // Kế hoạch bù đắp chỉ lưu trên máy (Backend chưa có cột): bớt chi sinh hoạt mỗi ngày tới hạn kế hoạch,
+      // giống FG.cashflow.forecast, để đường dự báo khớp dòng "Kế hoạch bù đắp" trên Tổng quan
+      const plan = read(K.profile(uid()), {}).plan;
+      if (plan && plan.perDay > 0) {
+        let saved = 0;
+        series.forEach((s, i) => {
+          const ev = i > 0 && (!plan.until || s.date <= plan.until) ? s.events.find((e) => e.kind === 'living') : null;
+          if (ev) {
+            const cut = Math.min(plan.perDay, -ev.amount);
+            ev.amount += cut;
+            s.expense -= cut;
+            saved += cut;
+          }
+          s.balance += saved;
+        });
+      }
       const firstNegative = series.find((s) => s.balance < 0) || null;
       const firstBelow = series.find((s) => s.balance < buffer) || null;
       const fc = {
