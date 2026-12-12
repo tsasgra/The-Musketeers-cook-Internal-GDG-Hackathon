@@ -71,11 +71,7 @@
     // Tiền để riêng trong hũ: một dòng nhạt dưới số dư
     const jar = $('balJar');
     jar.hidden = !reserved;
-    jar.innerHTML = !reserved
-      ? ''
-      : me.serverAuth
-        ? `Trong đó <b class="num">${num(reserved)} đ</b> đã để riêng vào hũ`
-        : `Tổng <b class="num">${signed(FG.calc.balance(me, txs))} đ</b>, đã để riêng <b class="num">${num(reserved)} đ</b> vào hũ`;
+    jar.innerHTML = reserved ? `Tổng <b class="num">${signed(FG.calc.balance(me, txs))} đ</b>, đã để riêng <b class="num">${num(reserved)} đ</b> vào hũ` : '';
 
     // Dòng dự báo 30 ngày tới
     const sub = $('noteSub');
@@ -575,9 +571,10 @@
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
     const due = goals.filter((g) => g.perDay > 0 && g.saved < g.target && !g.isClosed && g.status !== 'done');
     if (!due.length || localStorage.getItem(key) === today || document.querySelector('dialog[open]')) return;
-    localStorage.setItem(key, today);
     const part = (g) => Math.min(g.perDay, g.target - g.saved); // không nạp quá mục tiêu
     const total = due.reduce((a, g) => a + part(g), 0);
+    if (total > shownBal) return; // số dư khả dụng không đủ thì không nhắc để riêng
+    localStorage.setItem(key, today);
     const one = due.length === 1;
     const back = document.activeElement;
     const d = document.createElement('dialog');

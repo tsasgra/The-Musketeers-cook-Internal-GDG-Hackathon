@@ -1003,8 +1003,15 @@ window.FG = window.FG || {};
     async deposit({ userId, goalId, amount }) {
       const depositAmount = Math.round(Number(amount));
       if (!userId || !goalId || !Number.isFinite(depositAmount) || depositAmount <= 0) fail(400, { error: 'Số tiền nạp vào hũ không hợp lệ.' });
-      const goal = (await FG.goals.list()).find((g) => String(g.id) === String(goalId));
+      const goals = await FG.goals.list();
+      const goal = goals.find((g) => String(g.id) === String(goalId) && !g.isClosed && g.status !== 'done');
       if (!goal) fail(404, { error: 'Không tìm thấy Hũ tích lũy.' });
+      // Giống Backend: không nạp quá số còn thiếu, không nạp quá số dư khả dụng
+      const missing = goal.target - goal.saved;
+      if (missing <= 0) fail(400, { error: 'Hũ này đã đủ tiền rồi.' });
+      if (depositAmount > missing) fail(400, { error: `Hũ chỉ còn thiếu ${FG.fmt.num(missing)} đ.` });
+      const available = FG.calc.available(FG.auth.currentUser(), await FG.tx.list(), goals);
+      if (depositAmount > available) fail(400, { error: `Số dư khả dụng chỉ còn ${FG.fmt.num(Math.max(0, available))} đ, không đủ để nạp vào hũ.` });
       const g = await FG.goals.deposit(goal.id, depositAmount);
       return { ok: true, goalId: g.id, savedAmount: g.saved, targetAmount: g.target, remainingAmount: Math.max(0, g.target - g.saved), isCompleted: g.target > 0 && g.saved >= g.target };
     },
@@ -1049,7 +1056,9 @@ window.FG = window.FG || {};
 
         const profile = data.profile || {};
         pulled = Promise.resolve(profileFrom(profile, user.onboarded !== false));
-        setSessionUser({ balance: Number(profile.currentBalance) || 0 });
+        // profile.currentBalance đã trừ tiền trong hũ đang mở; cộng lại để lưu đúng users.balance (tổng số dư)
+        const reserve = (data.savingJars || []).filter((j) => !j.isClosed).reduce((a, j) => a + (Number(j.savedAmount) || 0), 0);
+        setSessionUser({ balance: (Number(profile.currentBalance) || 0) + reserve });
 
         const localDebts = await FG.debts.list();
         const activeRows = data.activeDebts || [];
@@ -1167,9 +1176,9 @@ window.FG = window.FG || {};
     },
     // Tiền đã để vào hũ: vẫn nằm trong tài khoản nhưng không được tiêu
     reserved: (goals) => (goals || []).filter((g) => g.status !== 'done').reduce((a, g) => a + (g.saved || 0), 0),
-    // Tài khoản thật: đúng users.balance (cùng số với GET /api/dashboard và dự báo của Backend)
+    // Số dư khả dụng = tổng số dư − tiền đang để trong hũ (cùng cách tính với profile.currentBalance của Backend)
     available(user, txs, goals) {
-      return FG.calc.balance(user, txs) - (user && user.serverAuth ? 0 : FG.calc.reserved(goals));
+      return FG.calc.balance(user, txs) - FG.calc.reserved(goals);
     },
     totals(txs) {
       let income = 0;

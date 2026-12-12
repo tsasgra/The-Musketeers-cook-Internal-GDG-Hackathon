@@ -33,7 +33,8 @@
     const left = Math.max(0, g.target - g.saved);
     const daysLeft = g.perDay ? Math.ceil(left / g.perDay) : null;
     const ready = g.saved >= g.target;
-    const chips = [g.perDay, 50000, 100000].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
+    // Nút nạp nhanh không vượt số còn thiếu của hũ
+    const chips = [g.perDay, 50000, 100000].map((v) => Math.min(v, left)).filter((v, i, a) => v > 0 && a.indexOf(v) === i);
     // Rút tiền khỏi hũ (hũ chưa khóa, đang có tiền)
     const wdBtn = g.saved > 0 ? '<button class="chip-btn" type="button" data-wd>Rút tiền</button>' : '';
     const wdForm =

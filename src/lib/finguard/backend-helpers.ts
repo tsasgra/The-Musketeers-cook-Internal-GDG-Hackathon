@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { bnplCartSchema, expenseSchema, incomeSchema } from "./schema";
 import {
   type UserFinancialProfile,
@@ -26,10 +27,33 @@ export function getTodayISO(): string {
 }
 
 /**
+ * Tiền đang để trong các hũ còn mở (chưa mua, chưa xóa). Tiền này vẫn nằm trong users.balance
+ * nhưng không được tiêu, nên số dư khả dụng = users.balance − số này.
+ */
+export function jarReserve(goals: any[], saveGoals: any[]): number {
+  const open = new Set((goals ?? []).filter((g) => !g.isClosed && !g.isArchived).map((g) => String(g.id)));
+  return (saveGoals ?? []).reduce(
+    (sum, row) => sum + (open.has(String(row.goalId)) ? Number(row.amount ?? 0) : 0),
+    0
+  );
+}
+
+export async function loadJarReserve(userId: string): Promise<number> {
+  const [goalsRes, savesRes] = await Promise.all([
+    supabaseAdmin.from("goals").select("id, isClosed, isArchived").eq("userId", userId),
+    supabaseAdmin.from("saveGoals").select("goalId, amount").eq("userId", userId),
+  ]);
+  if (goalsRes.error) throw goalsRes.error;
+  if (savesRes.error) throw savesRes.error;
+  return jarReserve(goalsRes.data ?? [], savesRes.data ?? []);
+}
+
+/**
  * Chuyển dữ liệu thô từ bảng `users` và `bnplCart` trên Supabase
  * sang đúng kiểu UserFinancialProfile mà cashflow.ts và anomaly.ts yêu cầu.
+ * currentBalance là số dư khả dụng: users.balance trừ tiền đang để trong hũ (reserve).
  */
-export function buildUserProfile(userRow: any, bnplRows: any[]): UserFinancialProfile {
+export function buildUserProfile(userRow: any, bnplRows: any[], reserve = 0): UserFinancialProfile {
   const expectedIncomes = Array.isArray(userRow.expectedIncomes) &&
     (userRow.expectedIncomes.length > 0 || Number(userRow.expectedIncome) <= 0)
     ? userRow.expectedIncomes
@@ -49,7 +73,7 @@ export function buildUserProfile(userRow: any, bnplRows: any[]): UserFinancialPr
       : [];
 
   return {
-    currentBalance: Number(userRow.balance ?? 0),
+    currentBalance: Number(userRow.balance ?? 0) - reserve,
     minLivingBudget: Number(userRow.minLivingBudget ?? 0),
     estimatedDailySpend: Number(userRow.estimatedDailySpend ?? 0),
     expectedIncomes,

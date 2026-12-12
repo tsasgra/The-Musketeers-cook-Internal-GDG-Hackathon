@@ -6,6 +6,7 @@ import {
   mapExpenseRows,
   generateNudgeMessage,
   getTodayISO,
+  loadJarReserve,
 } from "@/lib/finguard/backend-helpers";
 import { runCashflowEngine, type BnplPlanInput } from "@/lib/finguard/cashflow";
 import { analyzeFinancialHealth } from "@/lib/finguard/anomaly";
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
     const fromDateISO = pastDate.toISOString().slice(0, 10);
 
     // 3. Query song song 3 bảng từ Supabase
-    const [userRes, bnplRes, expenseRes] = await Promise.all([
+    const [userRes, bnplRes, expenseRes, reserve] = await Promise.all([
       supabaseAdmin.from("users").select("*").eq("id", userId).single(),
       supabaseAdmin.from("bnplCart").select("*").eq("userId", userId),
       supabaseAdmin
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
         .select("*")
         .eq("userId", userId)
         .gte("transactionDate", fromDateISO),
+      loadJarReserve(userId),
     ]);
 
     if (userRes.error || !userRes.data) {
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Map dữ liệu sang chuẩn đầu vào của Engine
-    const profile = buildUserProfile(userRes.data, bnplRes.data ?? []);
+    const profile = buildUserProfile(userRes.data, bnplRes.data ?? [], reserve);
     const transactions = mapExpenseRows(expenseRes.data ?? []);
 
     // 5. Chạy tuần tự: cashflow.ts TRƯỚC -> anomaly.ts SAU

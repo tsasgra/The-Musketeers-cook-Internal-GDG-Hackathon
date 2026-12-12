@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
 import type { BnplPlanInput, DebtStatus } from "@/lib/finguard/cashflow";
-import { getTodayISO } from "@/lib/finguard/backend-helpers";
+import { getTodayISO, loadJarReserve } from "@/lib/finguard/backend-helpers";
 
 export async function POST(req: NextRequest) {
   try {
@@ -81,14 +81,27 @@ export async function POST(req: NextRequest) {
       createdGoal = goalData;
 
       // (Tùy chọn) Ghi nhận vốn dư sẵn có (initialCapital) vào saveGoals nếu > 0
-      const initialCap = savingJarOptions?.initialCapital ?? 0;
+      // Vốn ban đầu không vượt mục tiêu và số dư khả dụng thật (client gửi lên, không tin)
+      const initialCap = Number(savingJarOptions?.initialCapital ?? 0);
       if (initialCap > 0) {
-        await supabaseAdmin.from("saveGoals").insert({
-          goalId: goalData.id,
-          userId,
-          amount: Math.min(initialCap, targetAmount),
-          date: getTodayISO(),
-        });
+        const [userRes, reserve] = await Promise.all([
+          supabaseAdmin.from("users").select("balance").eq("id", userId).single(),
+          loadJarReserve(userId),
+        ]);
+        const capital = Math.round(
+          Math.min(initialCap, targetAmount, Math.max(0, Number(userRes.data?.balance ?? 0) - reserve))
+        );
+        if (capital > 0) {
+          const { error: capError } = await supabaseAdmin.from("saveGoals").insert({
+            goalId: goalData.id,
+            userId,
+            amount: capital,
+            date: getTodayISO(),
+          });
+          if (capError) throw capError;
+          // Frontend đọc goal.savedAmount để hiện đúng số đã để vào hũ
+          createdGoal = { ...goalData, savedAmount: capital };
+        }
       }
     }
 
