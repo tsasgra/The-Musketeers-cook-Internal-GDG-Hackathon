@@ -34,6 +34,12 @@
     const daysLeft = g.perDay ? Math.ceil(left / g.perDay) : null;
     const ready = g.saved >= g.target;
     const chips = [g.perDay, 50000, 100000].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
+    // Rút tiền khỏi hũ (hũ chưa khóa, đang có tiền)
+    const wdBtn = g.saved > 0 ? '<button class="chip-btn" type="button" data-wd>Rút tiền</button>' : '';
+    const wdForm =
+      g.saved > 0
+        ? `<form class="jar-other" data-wdform hidden><input class="txt num" inputmode="numeric" placeholder="Tối đa ${num(g.saved)}" aria-label="Số tiền rút khỏi hũ ${FG.esc(g.name)}"><button class="btn btn-ghost" type="submit">Rút ra</button></form>`
+        : '';
     return `<article class="jar${closed ? ' is-closed' : ready ? ' is-ready' : ''}" data-id="${FG.esc(g.id)}">
       <div class="jar-h">
         <span class="jar-ic">${FG.icon(g.source === 'bnpl' ? 'cart' : 'jar', 19)}</span>
@@ -47,9 +53,9 @@
         closed
           ? '<div class="jar-act"><span class="chip-btn" aria-label="Hũ đã khóa">Đã khóa</span></div>'
           : ready
-          ? `<div class="jar-act"><button class="btn btn-primary" type="button" data-buy>Đã mua bằng tiền trong hũ</button></div>`
-          : `<div class="jar-act">${chips.map((v) => `<button class="chip-btn solid" type="button" data-dep="${v}">+${num(v)}</button>`).join('')}<button class="chip-btn" type="button" data-other>Số khác</button></div>
-             <form class="jar-other" data-otherform hidden><input class="txt num" inputmode="numeric" placeholder="Số tiền" aria-label="Số tiền để vào hũ ${FG.esc(g.name)}"><button class="btn btn-primary" type="submit">Để vào hũ</button></form>`
+          ? `<div class="jar-act"><button class="btn btn-primary" type="button" data-buy>Đã mua bằng tiền trong hũ</button>${wdBtn}</div>${wdForm}`
+          : `<div class="jar-act">${chips.map((v) => `<button class="chip-btn solid" type="button" data-dep="${v}">+${num(v)}</button>`).join('')}<button class="chip-btn" type="button" data-other>Số khác</button>${wdBtn}</div>
+             <form class="jar-other" data-otherform hidden><input class="txt num" inputmode="numeric" placeholder="Số tiền" aria-label="Số tiền để vào hũ ${FG.esc(g.name)}"><button class="btn btn-primary" type="submit">Để vào hũ</button></form>${wdForm}`
       }
     </article>`;
   }
@@ -62,7 +68,7 @@
       active.map(jarCard).join('') +
       closed.map(jarCard).join('') +
       `<button class="jar jar-new" type="button" data-new>${FG.icon('plus', 22)}<b>Tạo hũ mới</b><span>Để dành mua thẳng món bạn thích, thay vì trả góp.</span></button>`;
-    $('jarList').querySelectorAll('[data-otherform] input').forEach((i) => FG.money.bind(i));
+    $('jarList').querySelectorAll('.jar-other input').forEach((i) => FG.money.bind(i));
   }
 
   // Nạp vào hũ: POST /api/goals/deposit -> { savedAmount, targetAmount, remainingAmount, isCompleted }
@@ -76,17 +82,25 @@
     }
     await reload();
     const msg = res.isCompleted ? `Hũ ${g.name} đã đủ ${num(res.targetAmount)} đ. Mua thẳng được rồi!` : `Đã để ${num(amount)} đ vào hũ ${g.name}, còn thiếu ${num(res.remainingAmount)} đ`;
-    // Hoàn tác chỉ làm được trên máy (Backend chưa có API rút tiền khỏi hũ)
-    FG.toast(
-      msg,
-        !FG.backend.isRemote() && {
-        label: 'Hoàn tác',
-        fn: async () => {
-          await FG.goals.deposit(id, -amount);
-          await reload();
-        },
-      }
-    );
+    FG.toast(msg, {
+      label: 'Hoàn tác',
+      fn: async () => {
+        await FG.backend.withdrawGoal(id, amount);
+        await reload();
+      },
+    });
+  }
+
+  // Rút khỏi hũ: POST /api/goals/withdraw (không rút quá số đang có)
+  async function withdraw(id, amount) {
+    const g = goals.find((x) => x.id === id);
+    try {
+      await FG.backend.withdrawGoal(id, amount);
+    } catch (err) {
+      return FG.toast(err.message);
+    }
+    await reload();
+    FG.toast(`Đã rút ${num(amount)} đ khỏi hũ ${g.name} về số dư khả dụng`);
   }
 
   $('jarList').addEventListener('click', async (e) => {
@@ -96,8 +110,10 @@
     const g = goals.find((x) => x.id === card.dataset.id);
     const dep = e.target.closest('[data-dep]');
     if (dep) return deposit(g.id, Number(dep.dataset.dep));
-    if (e.target.closest('[data-other]')) {
-      const f = card.querySelector('[data-otherform]');
+    const toggle = e.target.closest('[data-other]') ? '[data-otherform]' : e.target.closest('[data-wd]') ? '[data-wdform]' : null;
+    if (toggle) {
+      card.querySelectorAll('.jar-other').forEach((x) => x.matches(toggle) || (x.hidden = true));
+      const f = card.querySelector(toggle);
       f.hidden = !f.hidden;
       if (!f.hidden) f.querySelector('input').focus();
       return;
@@ -105,7 +121,7 @@
     if (e.target.closest('[data-rm]')) {
       const yes = await FG.confirm({
         title: `Bỏ hũ "${g.name}"?`,
-        body: g.saved ? `<b>${num(g.saved)} đ</b> trong hũ sẽ quay lại số dư khả dụng.` : 'Hũ này chưa có tiền.',
+        body: g.isClosed || g.status === 'done' ? 'Bạn có muốn xóa hũ này không?' : g.saved ? `<b>${num(g.saved)} đ</b> trong hũ sẽ quay lại số dư khả dụng.` : 'Hũ này chưa có tiền.',
         ok: 'Bỏ hũ',
         danger: true,
       });
@@ -158,7 +174,7 @@
     e.preventDefault();
     const card = e.target.closest('.jar[data-id]');
     const v = FG.money.parse(e.target.querySelector('input').value);
-    if (v > 0) deposit(card.dataset.id, v);
+    if (v > 0) (e.target.matches('[data-wdform]') ? withdraw : deposit)(card.dataset.id, v);
   });
 
   // ---------- Tạo hũ ----------

@@ -1,0 +1,84 @@
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { resolveUserId } from "@/lib/auth";
+
+// Rút tiền khỏi Hũ tích lũy: ghi một dòng âm vào saveGoals (không rút quá số đang có trong hũ)
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { userId: bodyUserId, goalId, amount } = body as {
+      userId?: string;
+      goalId: number | string;
+      amount: number;
+    };
+    const userId = resolveUserId(req, bodyUserId);
+
+    const withdrawAmount = Math.round(Number(amount));
+    if (!userId || !goalId || !Number.isFinite(withdrawAmount) || withdrawAmount <= 0) {
+      return NextResponse.json({ error: "Số tiền rút khỏi hũ không hợp lệ." }, { status: 400 });
+    }
+
+    const { data: goal, error: goalError } = await supabaseAdmin
+      .from("goals")
+      .select("*")
+      .eq("id", goalId)
+      .eq("userId", userId)
+      .eq("isArchived", false)
+      .eq("isClosed", false)
+      .single();
+
+    if (goalError || !goal) {
+      return NextResponse.json({ error: "Không tìm thấy Hũ tích lũy." }, { status: 404 });
+    }
+
+    const { data: deposits, error: sumError } = await supabaseAdmin
+      .from("saveGoals")
+      .select("amount")
+      .eq("goalId", goal.id);
+    if (sumError) throw sumError;
+
+    const currentSaved = (deposits ?? []).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
+    if (withdrawAmount > currentSaved) {
+      return NextResponse.json(
+        { error: `Trong hũ chỉ còn ${currentSaved.toLocaleString("vi-VN")} đ.` },
+        { status: 400 }
+      );
+    }
+
+    const { error: saveError } = await supabaseAdmin.from("saveGoals").insert({
+      goalId: goal.id,
+      userId,
+      amount: -withdrawAmount,
+      date: new Date(),
+    });
+    if (saveError) throw saveError;
+
+    const savedAmount = currentSaved - withdrawAmount;
+    const targetAmount = Number(goal.amount ?? 0);
+    const isCompleted = targetAmount > 0 && savedAmount >= targetAmount;
+
+    // Hũ thay cho đơn BNPL đã báo "đủ tiền" (paid_off) mà nay rút bớt: trả về trạng thái đang để dành
+    if (!isCompleted && goal.bnplCartId) {
+      await supabaseAdmin
+        .from("bnplCart")
+        .update({ debtStatus: "saving_jar" })
+        .eq("id", goal.bnplCartId)
+        .eq("debtStatus", "paid_off");
+    }
+
+    return NextResponse.json({
+      ok: true,
+      goalId: goal.id,
+      savedAmount,
+      targetAmount,
+      remainingAmount: Math.max(0, targetAmount - savedAmount),
+      isCompleted,
+    });
+  } catch (error: any) {
+    console.error("Goal Withdraw Error:", error);
+    return NextResponse.json(
+      { error: error.message || "Lỗi rút tiền khỏi hũ tích lũy." },
+      { status: 500 }
+    );
+  }
+}

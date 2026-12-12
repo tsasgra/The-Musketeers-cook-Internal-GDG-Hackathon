@@ -103,7 +103,7 @@ export async function PATCH(req: NextRequest) {
 
     const { data: goal, error: findError } = await supabaseAdmin
       .from("goals")
-      .select("id, isArchived")
+      .select("id, isArchived, name, bnplCartId")
       .eq("id", goalId)
       .eq("userId", userId)
       .maybeSingle();
@@ -120,6 +120,26 @@ export async function PATCH(req: NextRequest) {
       .eq("userId", userId);
 
     if (closeError) throw closeError;
+
+    // Hũ thay cho đơn BNPL đã mua thẳng: khoản trả góp cùng món (cùng ví) không còn phải trả,
+    // đổi sang paid_off để Sắp đến hạn, nhắc nợ và dự báo dòng tiền bỏ nó ra
+    if (goal.bnplCartId && goal.name) {
+      const { data: cart } = await supabaseAdmin
+        .from("bnplCart")
+        .select("provider")
+        .eq("id", goal.bnplCartId)
+        .eq("userId", userId)
+        .maybeSingle();
+      let drop = supabaseAdmin
+        .from("bnplCart")
+        .update({ debtStatus: "paid_off" })
+        .eq("userId", userId)
+        .eq("debtStatus", "active")
+        .eq("itemName", goal.name);
+      if (cart?.provider) drop = drop.eq("provider", cart.provider);
+      const { error: dropError } = await drop;
+      if (dropError) throw dropError;
+    }
 
     return NextResponse.json({ ok: true, goalId, isClosed: true });
   } catch (error: unknown) {

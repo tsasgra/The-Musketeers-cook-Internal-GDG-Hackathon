@@ -163,16 +163,12 @@ window.FG = window.FG || {};
     return `<span class="pill ${s.cls}"><i aria-hidden="true"></i>${FG.esc(text || s.label)}</span>`;
   };
 
-  // Mức độ của anomaly.ts (health.severity) -> nhãn, màu; điểm sức khỏe ví health.healthScore / 100
+  // Mức độ của anomaly.ts (health.severity) -> nhãn, màu
   FG.SEVERITY = {
     OK: { label: 'Ví an toàn', cls: 'is-safe' },
     INFO: { label: 'Ví an toàn', cls: 'is-safe' },
     WARNING: { label: 'Cần cân nhắc', cls: 'is-warn' },
     DANGER: { label: 'Rủi ro thủng ví', cls: 'is-danger' },
-  };
-  FG.healthBadge = (h) => {
-    const s = FG.SEVERITY[h.severity] || FG.SEVERITY.OK;
-    return `<div class="health ${s.cls}"><span class="health-score num">${Math.round(h.healthScore)}<small>/100</small></span><span class="health-t"><b>Điểm sức khỏe ví</b>${s.label}${h.alerts.length ? `, ${h.alerts.length} cảnh báo` : ''}</span></div>`;
   };
 
   // ---------- Ảnh: nén trước khi gửi lên AI (cạnh dài tối đa 1280px, JPEG chất lượng 0,82) ----------

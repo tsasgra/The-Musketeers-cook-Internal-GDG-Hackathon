@@ -1009,6 +1009,16 @@ window.FG = window.FG || {};
       return { ok: true, goalId: g.id, savedAmount: g.saved, targetAmount: g.target, remainingAmount: Math.max(0, g.target - g.saved), isCompleted: g.target > 0 && g.saved >= g.target };
     },
 
+    async withdraw({ userId, goalId, amount }) {
+      const withdrawAmount = Math.round(Number(amount));
+      if (!userId || !goalId || !Number.isFinite(withdrawAmount) || withdrawAmount <= 0) fail(400, { error: 'Số tiền rút khỏi hũ không hợp lệ.' });
+      const goal = (await FG.goals.list()).find((g) => String(g.id) === String(goalId) && !g.isClosed && g.status !== 'done');
+      if (!goal) fail(404, { error: 'Không tìm thấy Hũ tích lũy.' });
+      if (withdrawAmount > goal.saved) fail(400, { error: `Trong hũ chỉ còn ${FG.fmt.num(goal.saved)} đ.` });
+      const g = await FG.goals.deposit(goal.id, -withdrawAmount);
+      return { ok: true, goalId: g.id, savedAmount: g.saved, targetAmount: g.target, remainingAmount: Math.max(0, g.target - g.saved), isCompleted: g.target > 0 && g.saved >= g.target };
+    },
+
     async dashboard({ userId }) {
       if (!userId) fail(400, { error: 'Thiếu userId.' });
       const { rows, goals, profile, transactions } = await engineData(userId);

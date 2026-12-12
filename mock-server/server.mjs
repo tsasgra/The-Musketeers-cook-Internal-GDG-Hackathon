@@ -133,6 +133,7 @@ const routes = {
   'POST /api/transactions/expense': ({ body }) => asUser(body.userId).saveExpense(body, {}),
   'POST /api/transactions/income': ({ body }) => asUser(body.userId).saveIncome(body, {}),
   'POST /api/goals/deposit': ({ body }) => asUser(body.userId).deposit(body),
+  'POST /api/goals/withdraw': ({ body }) => asUser(body.userId).withdraw(body),
   'GET /api/dashboard': ({ url }) => asUser(url.searchParams.get('userId')).dashboard({ userId: url.searchParams.get('userId') }),
   'GET /api/transactions': ({ url }) => asUser(url.searchParams.get('userId')).transactions({ userId: url.searchParams.get('userId') }),
   'PATCH /api/transactions/expense': ({ url, body }) => asUser(body.userId).updateTransaction('expense', { ...body, id: url.searchParams.get('id') }),

@@ -53,7 +53,6 @@
       $('vdNum').innerHTML = `${cf.minBalancePoint.balance < 0 ? '−' : ''}${num(Math.abs(cf.minBalancePoint.balance))}<span>đ</span>`;
     }
     $('vdSub').textContent = `${CAUSE[cf.cause] || ''}${fd ? '' : ` Thấp nhất vào ngày ${short(cf.minBalancePoint.date)}.`}`;
-    $('vdScore').innerHTML = FG.healthBadge(health);
     $('vdNudge').innerHTML = `${FG.icon('spark', 16)}<span>${FG.esc(human(r.nudgeMessage || cf.warningMessage))}</span>`;
     $('vdNudge').title = 'Lời khuyên do Gemini viết dựa trên kết quả engine';
   }

@@ -6,6 +6,7 @@
 //   POST /api/transactions/income   { userId, incomeJson }                              -> { ok, income }  | 400 | 409
 //   POST /api/goals                { userId, name, targetAmount, days }                -> { ok, goal }
 //   POST /api/goals/deposit         { userId, goalId, amount }                          -> { ok, goalId, savedAmount, targetAmount, remainingAmount, isCompleted }
+//   POST /api/goals/withdraw        { userId, goalId, amount }                          -> như deposit (400 nếu rút quá số trong hũ)
 //   GET  /api/dashboard?userId=     -> { profile, cashflow, health, activeDebts, pending48hList, savingJars }
 //   GET  /api/transactions?userId=  -> { ok, expenses, incomes }
 //   PATCH  /api/transactions/expense|income?id=  { userId, amount, transactionDate, category|incomeCategory, merchant|sender } -> { ok, expense|income }
@@ -25,6 +26,16 @@ window.FG = window.FG || {};
     }
   }
   FG.ApiError = ApiError;
+
+  // Hũ "mua thẳng thay vì trả góp" đã mua: bỏ khoản trả góp cùng món khỏi Sổ nợ trên máy, để Sắp đến hạn,
+  // nhắc nợ và dự báo dòng tiền không còn tính nó (Backend đổi dòng bnplCart tương ứng sang paid_off)
+  async function dropBoughtDebts(g) {
+    if (!g || g.source !== 'bnpl') return;
+    const name = String(g.name || '').trim();
+    const platform = g.link && g.link.platform;
+    const same = (d) => String(d.item || '').trim() === name && (!platform || d.platform === platform);
+    for (const d of (await FG.debts.list()).filter(same)) await FG.debts.remove(d.id);
+  }
 
   async function request(method, path, body) {
     const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -101,11 +112,14 @@ window.FG = window.FG || {};
     },
     async closeGoal(goalId) {
       const remoteId = remote() ? local().remoteGoalId(goalId) : null;
-      if (remoteId == null) return FG.goals.update(goalId, { status: 'done', isClosed: true });
-      const query = new URLSearchParams({ goalId: String(remoteId), userId: String(userId()) });
-      const res = await request('PATCH', '/api/goals?' + query.toString());
-      await FG.goals.update(goalId, { status: 'done', isClosed: true });
-      return res;
+      let res = null;
+      if (remoteId != null) {
+        const query = new URLSearchParams({ goalId: String(remoteId), userId: String(userId()) });
+        res = await request('PATCH', '/api/goals?' + query.toString());
+      }
+      const g = await FG.goals.update(goalId, { status: 'done', isClosed: true });
+      await dropBoughtDebts(g);
+      return res || g;
     },
     // extra: { linkedBnplCartId, note, account } — note/account chỉ lưu trên máy (Backend chưa có cột)
     async saveExpense(ocrJson, extra) {
@@ -129,6 +143,13 @@ window.FG = window.FG || {};
       const rid = remote() ? local().remoteGoalId(goalId) : null;
       if (rid == null) return local().deposit({ userId: userId(), goalId, amount });
       const res = await request('POST', '/api/goals/deposit', { userId: userId(), goalId: rid, amount });
+      await local().mirror.deposit(goalId, res);
+      return res;
+    },
+    async withdrawGoal(goalId, amount) {
+      const rid = remote() ? local().remoteGoalId(goalId) : null;
+      if (rid == null) return local().withdraw({ userId: userId(), goalId, amount });
+      const res = await request('POST', '/api/goals/withdraw', { userId: userId(), goalId: rid, amount });
       await local().mirror.deposit(goalId, res);
       return res;
     },

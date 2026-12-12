@@ -20,14 +20,18 @@
   // Số kỳ → tiền mỗi kỳ đúng như bảng kỳ hạn trên ảnh (hoặc số người dùng đã sửa tay)
   let shown = {};
   const term = () => Number(($('fTerm').querySelector('input:checked') || {}).value) || 0;
-  // Tiền mỗi kỳ = giá gốc / số kỳ + phí mỗi kỳ (khớp bảng SPayLater: 137.000đ × 6 kỳ → 22.833 + 4.042 = 26.875đ)
-  const perTerm = (price, n) => Math.round(price / n) + (n > 1 ? fee : 0);
+  // Tiền gốc suy từ số mỗi kỳ + phí trên ảnh (0 = chưa biết)
+  let base = 0;
+  // Tiền gốc chia kỳ = giá gói 1 kỳ trên ảnh (đã trừ voucher, vd 2.154.200đ thay vì giá 2.159.200đ), không có thì giá mua thẳng
+  const principal = (price) => shown[1] || base || price;
+  // Tiền mỗi kỳ = tiền gốc / số kỳ + phí mỗi kỳ (khớp bảng SPayLater: 137.000đ × 6 kỳ → 22.833 + 4.042 = 26.875đ)
+  const perTerm = (price, n) => Math.round(principal(price) / n) + (n > 1 ? fee : 0);
   // Ưu tiên số trên ảnh; gói ảnh không có thì tính theo công thức (chưa có giá gốc thì để trống)
   const amountFor = (n, price) => shown[n] || (price > 0 ? perTerm(price, n) : 0);
   // Phí mỗi kỳ = tiền mỗi kỳ trên ảnh − giá gốc / số kỳ, lấy từ một gói ≥ 2 kỳ bất kỳ
   const deriveFee = (price) => {
     const n = Object.keys(shown).map(Number).find((k) => k > 1);
-    return n && price > 0 ? Math.max(0, shown[n] - Math.round(price / n)) : 0;
+    return n && price > 0 ? Math.max(0, shown[n] - Math.round(principal(price) / n)) : 0;
   };
   // Người dùng sửa tiền mỗi kỳ / giá gốc: ghi nhớ số mới rồi suy lại phí
   function syncFee() {
@@ -129,11 +133,16 @@
     termChips([n, ...Object.keys(shown).map(Number)]);
     const t = $('fTerm').querySelector(`input[value="${n}"]`);
     if (t) t.checked = true;
-    // Không có giá gốc: lấy gói 1 kỳ (0% phí) trên ảnh, hoặc (tiền mỗi kỳ − phí mỗi kỳ) × số kỳ
-    const base = d.feePerTerm > 0 && d.amountPerTerm > d.feePerTerm && n ? (d.amountPerTerm - d.feePerTerm) * n : 0;
+    fee = d.feePerTerm > 0 ? d.feePerTerm : 0;
+    // Tiền gốc = (tiền mỗi kỳ − phí mỗi kỳ) × số kỳ; làm tròn trăm đồng vì Shopee làm tròn mỗi kỳ (sai số ≤ số kỳ)
+    const shot = shown[n] || d.amountPerTerm || 0;
+    let guess = fee && n > 1 && shot > fee ? (shot - fee) * n : 0;
+    if (Math.abs(Math.round(guess / 100) * 100 - guess) <= n) guess = Math.round(guess / 100) * 100;
+    // Lệch quá 5% so với giá mua thẳng: AI đọc nhầm dòng kỳ hạn khác, bỏ
+    base = guess && (!d.itemPrice || Math.abs(guess - d.itemPrice) <= d.itemPrice * 0.05) ? guess : 0;
     const price = d.itemPrice || shown[1] || base;
     FG.money.set($('fPrice'), price);
-    fee = d.feePerTerm > 0 ? d.feePerTerm : deriveFee(price);
+    if (!fee) fee = deriveFee(price);
     // Số của đúng gói đang chọn trên bảng kỳ hạn > công thức giá gốc + phí > số AI đọc (có thể là dòng kỳ hạn khác)
     const amt = shown[n] || (price > 0 && fee > 0 && n > 1 ? perTerm(price, n) : d.amountPerTerm || 0);
     if (n >= 1 && amt > 0) shown[n] = amt;
@@ -219,7 +228,8 @@
     }
   }
   const edited = () => (syncFee(), paint());
-  FG.money.bind($('fPrice'), edited);
+  // Người dùng tự sửa giá gốc thì lấy đúng số đó để chia kỳ
+  FG.money.bind($('fPrice'), () => ((base = 0), edited()));
   FG.money.bind($('fAmount'), edited);
   $('fRemain').addEventListener('input', paint);
   // Đổi số kỳ: lấy tiền mỗi kỳ của đúng gói đó, không giữ số của kỳ hạn cũ (không biết thì để trống cho người dùng điền)
@@ -264,7 +274,7 @@
     let [txs, goals, debts, cools, fc] = await Promise.all([FG.tx.list(), FG.goals.list(), FG.debts.list(), FG.cooldowns.list(), FG.risk.forecast(30)]);
     let reserved = FG.calc.reserved(goals);
     let start = FG.calc.available(user, txs, goals);
-    // Tài khoản nối Backend lấy số dư, nợ, dự báo và điểm sức khỏe từ GET /api/dashboard để khớp nhau
+    // Tài khoản nối Backend lấy số dư, nợ và dự báo từ GET /api/dashboard để khớp nhau
     let remote = null;
     let note = '';
     if (FG.backend.isRemote()) {
@@ -294,16 +304,8 @@
               .join('')}</ul>`
           : '<p class="muted">Chưa có khoản trả góp nào.</p>'
       }
-      <div class="ctx-health" id="ctxHealth"></div>
       ${waiting ? `<a class="link ctx-cool" href="goals.html#cool">${FG.icon('clock', 16)}${waiting} món đang chờ 48 giờ</a>` : ''}
       <a class="link" href="onboarding.html">Sửa thu nhập, chi cố định</a>`;
-    // Điểm sức khỏe ví hiện tại (GET /api/dashboard)
-    try {
-      const { health } = remote || (await FG.backend.dashboard());
-      $('ctxHealth').innerHTML = FG.healthBadge(health);
-    } catch (e) {
-      $('ctxHealth').remove();
-    }
   }
 
   FG.onLayout(() => {
