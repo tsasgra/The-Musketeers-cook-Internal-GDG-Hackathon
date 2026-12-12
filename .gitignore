@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# dữ liệu tạm của mock-server (tự sinh khi chạy)
+/mock-server/data.json
