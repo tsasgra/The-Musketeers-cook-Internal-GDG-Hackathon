@@ -243,7 +243,7 @@ check('chi 0,4 đ (làm tròn thành 0) -> 400 MISSING_AMOUNT', r.status === 400
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, category: 'Đồ ăn vặt', transactionId: 'Z2' } });
 check('danh mục chi không có trong danh sách -> 400 INVALID_CATEGORY', r.status === 400 && r.data.reason === 'INVALID_CATEGORY' && nExp() === ne, r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, paymentMethod: 'PAYPAL', transactionId: 'Z3' } });
-check('nguồn tiền không có trong danh sách -> 400 INVALID_PAYMENT_METHOD, số dư giữ nguyên', r.status === 400 && r.data.reason === 'INVALID_PAYMENT_METHOD' && nExp() === ne && bal() === b0, r);
+check('nguồn tiền không có trong danh sách: vẫn ghi, paymentMethod = OTHER', r.status === 200 && r.data.expense.paymentMethod === 'OTHER' && nExp() === ne + 1 && bal() === b0 - 45000, r);
 r = await call(expense, 'POST', '/api/transactions/expense', { userId: 1, ocrJson: { ...exp, amount: 420000, category: 'Trả nợ / Trả góp', transactionId: 'PAY1' }, linkedBnplCartId: debtId });
 check('trả góp liên kết khoản nợ: 200, còn 2 kỳ, có bnplCartLog', r.status === 200 && rowsOf('bnplCart').find((b) => b.id === debtId).remainingTerms === 2 && rowsOf('bnplCartLog').some((l) => l.bnplCartId === debtId && l.amount === 420000), { r, cart: rowsOf('bnplCart').find((b) => b.id === debtId) });
 const cartNow = () => rowsOf('bnplCart').find((b) => b.id === debtId);

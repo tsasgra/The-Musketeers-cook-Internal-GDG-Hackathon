@@ -321,6 +321,7 @@
     FUTURE_DATE: 'Ngày giao dịch đang ở tương lai. Vui lòng chỉnh lại cho đúng.',
     NOT_AN_INCOME: 'Ảnh này không phải giao dịch cộng tiền vào tài khoản.',
     DUPLICATE_TRANSACTION: 'Giao dịch này đã được ghi nhận trước đó (trùng mã giao dịch).',
+    INVALID_CATEGORY: 'Danh mục không hợp lệ. Vui lòng chọn lại 1 danh mục.',
   };
   const FIELD_OF = { MISSING_AMOUNT: 'amount', MISSING_DATE: 'transactionDate', INVALID_DATE: 'transactionDate', FUTURE_DATE: 'transactionDate' };
   const rc = { mode: 'expense', data: {}, serverReason: null, override: false };
