@@ -262,6 +262,10 @@ check('sửa khoản nợ: chính dòng đó đổi tiền/kỳ/ngày, không th
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: bagId, decision: 'dropped' });
 r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
 check('bỏ khoản nợ: dropped, hết khỏi activeDebts và dự báo', bag().debtStatus === 'dropped' && !r.data.activeDebts.some((d) => d.id === bagId) && !r.data.cashflow.timeline.some((p) => p.events.some((e) => /Ba lô/.test(e.label))), bag());
+const logsBag = () => rowsOf('bnplCartLog').filter((l) => l.bnplCartId === bagId).length;
+const [left0, logs0] = [bag().remainingTerms, logsBag()];
+await payBag('PAYDROP'); // máy khác còn bản sao cũ của khoản đã bỏ
+check('trả kỳ cho khoản đã bỏ: khoản chi ghi, khoản nợ vẫn dropped, không trừ kỳ, không ghi log', bag().debtStatus === 'dropped' && bag().remainingTerms === left0 && logsBag() === logs0, bag());
 const jarCart = rowsOf('bnplCart').find((b) => b.debtStatus === 'saving_jar');
 r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: jarCart.id, decision: 'dropped' });
 check('dòng của hũ (saving_jar) không bỏ được qua cartId -> 404', r.status === 404 && jarCart.debtStatus === 'saving_jar', r);

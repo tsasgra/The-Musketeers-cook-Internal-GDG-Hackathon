@@ -89,7 +89,8 @@ export async function POST(req: NextRequest) {
         .select("id, remainingTerms")
         .eq("id", linkedBnplCartId)
         .eq("userId", userId)
-        .single();
+        .eq("debtStatus", "active") // khoản đã bỏ / đã mua thẳng bằng hũ không trừ kỳ (và không sống lại thành active)
+        .maybeSingle();
 
       if (debtRow) {
         await supabaseAdmin.from("bnplCartLog").insert({
