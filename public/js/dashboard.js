@@ -9,13 +9,13 @@
   const signed = (v) => (v < 0 ? '−' : '') + num(Math.abs(v));
   const monthName = (ym) => {
     const [y, m] = ym.split('-').map(Number);
-    return 'Tháng ' + m + (y !== new Date().getFullYear() ? '/' + y : '');
+    return 'Tháng ' + m + (y !== Number(FG.date.today().slice(0, 4)) ? '/' + y : '');
   };
 
   const hour = new Date().getHours();
   const hello = hour < 11 ? 'Chào buổi sáng' : hour < 13 ? 'Chào buổi trưa' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   $('greeting').textContent = hello + ', ' + FG.firstName(user.name);
-  $('today').textContent = FG.date.long(FG.date.today()) + ' năm ' + new Date().getFullYear();
+  $('today').textContent = FG.date.long(FG.date.today()) + ' năm ' + FG.date.today().slice(0, 4);
   $('prevMonth').innerHTML = FG.icon('chevL', 18);
   $('nextMonth').innerHTML = FG.icon('chevR', 18);
 

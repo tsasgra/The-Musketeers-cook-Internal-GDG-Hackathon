@@ -366,7 +366,7 @@ window.FG = window.FG || {};
       if (s === t) return 'Hôm nay';
       if (s === FG.date.addDays(t, -1)) return 'Hôm qua';
       const d = FG.date.parse(s);
-      const yr = d.getFullYear() !== new Date().getFullYear() ? '/' + d.getFullYear() : '';
+      const yr = d.getFullYear() !== Number(t.slice(0, 4)) ? '/' + d.getFullYear() : '';
       return WEEKDAYS[d.getDay()] + ', ' + FG.date.short(s) + yr;
     },
     long(s) {
