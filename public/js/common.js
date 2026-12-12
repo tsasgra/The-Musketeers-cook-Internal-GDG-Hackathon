@@ -348,7 +348,8 @@ window.FG = window.FG || {};
       const [y, m, d] = s.split('-').map(Number);
       return new Date(y, m - 1, d);
     },
-    today: () => FG.date.iso(new Date()),
+    // ngày hôm nay theo giờ Việt Nam, giống Backend (getTodayISO) và engine.js: máy ở múi giờ khác không bị FUTURE_DATE
+    today: () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()),
     addDays: (s, n) => {
       const d = FG.date.parse(s);
       d.setDate(d.getDate() + n);
