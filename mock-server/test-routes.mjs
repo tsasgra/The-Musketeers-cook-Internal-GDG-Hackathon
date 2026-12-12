@@ -235,6 +235,36 @@ b0 = bal();
 r = await call(income, 'DELETE', `/api/transactions/income?id=${incId}&userId=1`);
 check('xóa thu: số dư −500.000', r.status === 200 && bal() === b0 - 500000, r);
 
+console.log('\nHàng chờ 48 giờ: quyết định sửa chính dòng đang hoãn (cartId)');
+const coat = { ...shoe, itemName: 'Áo khoác' };
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: coat, decision: 'pending_48h' });
+const pId = r.data.bnplCart.id;
+const pRow = () => rowsOf('bnplCart').find((b) => b.id === pId);
+const nCarts = () => rowsOf('bnplCart').length;
+const n0 = nCarts();
+const until0 = pRow().cooldownUntil;
+const pendingIds = async () => (await call(dashboard, 'GET', '/api/dashboard?userId=1')).data.pending48hList.map((b) => b.id);
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'dropped' });
+check('bỏ món: dòng đó thành dropped, không thêm dòng', r.status === 200 && pRow().debtStatus === 'dropped' && nCarts() === n0, { r, row: pRow() });
+check('bỏ món: dashboard không còn món đó trong pending48hList', !(await pendingIds()).includes(pId));
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'pending_48h', plan: coat });
+check('Hoàn tác bỏ món: pending_48h lại, giữ đồng hồ cũ, không thêm dòng', r.status === 200 && r.data.bnplCart.id === pId && pRow().debtStatus === 'pending_48h' && pRow().cooldownUntil === until0 && nCarts() === n0, { r, row: pRow() });
+check('Hoàn tác bỏ món: dashboard có lại món đó', (await pendingIds()).includes(pId));
+pRow().cooldownUntil = '2026-12-10T00:00:00.000Z'; // giả hết 48 giờ
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'pending_48h', plan: coat });
+check('hoãn tiếp: chạy lại 48 giờ trên chính dòng đó, không thêm dòng', r.status === 200 && RealDate.parse(pRow().cooldownUntil) - FIXED === 48 * 3600e3 && nCarts() === n0, pRow());
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'active', plan: coat });
+check('chốt món đang hoãn: dòng đó thành active 3 kỳ, không thêm dòng', r.status === 200 && r.data.bnplCart.id === pId && pRow().debtStatus === 'active' && pRow().remainingTerms === 3 && pRow().cooldownUntil === null && nCarts() === n0, pRow());
+check('chốt món đang hoãn: hết trong pending48hList', !(await pendingIds()).includes(pId));
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: pId, decision: 'dropped' });
+check('bỏ món đã chốt -> 404, khoản nợ giữ nguyên', r.status === 404 && pRow().debtStatus === 'active', { r, row: pRow() });
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 2, cartId: pId, decision: 'dropped' });
+check('bỏ món của người khác -> 404', r.status === 404 && pRow().debtStatus === 'active', r);
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: 'abc', decision: 'dropped' });
+check('cartId không phải số -> 404 (không 500)', r.status === 404, r);
+r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, decision: 'active' });
+check('thiếu plan khi chốt -> 400', r.status === 400, r);
+
 console.log('\nHạn kỳ chưa trả tiếp theo (bnplCartLog)');
 const { nextUnpaidDueDate } = await jiti.import(REPO + '/src/lib/finguard/cashflow.ts');
 for (const [args, want, name] of [

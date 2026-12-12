@@ -12,23 +12,49 @@ export async function POST(req: NextRequest) {
       plan,
       decision,
       savingJarOptions,
+      cartId,
     } = body as {
       userId?: string;
       plan: BnplPlanInput;
-      decision: Exclude<DebtStatus, "paid_off">; // "pending_48h" | "saving_jar" | "active"
+      decision: Exclude<DebtStatus, "paid_off">; // "pending_48h" | "saving_jar" | "active" | "dropped"
       savingJarOptions?: {
         targetAmount: number;
         dailySavingAmount: number;
         initialCapital?: number;
       };
+      cartId?: string | number; // món đang hoãn 48 giờ (bnplCart.id) mà quyết định này dành cho
     };
     const userId = resolveUserId(req, bodyUserId);
 
-    if (!userId || !plan || !decision) {
+    if (!userId || !decision) {
       return NextResponse.json({ error: "Thiếu dữ liệu xác nhận." }, { status: 400 });
     }
-    if (!["pending_48h", "saving_jar", "active"].includes(decision)) {
+    if (!["pending_48h", "saving_jar", "active", "dropped"].includes(decision)) {
       return NextResponse.json({ error: "Lựa chọn không hợp lệ." }, { status: 400 });
+    }
+
+    // Quyết định cho món đang hoãn (hoặc vừa bỏ, để Hoàn tác): sửa chính dòng đó, không thêm dòng mới,
+    // để món đã bỏ/đã chốt không còn trong pending48hList và hoãn tiếp không tạo bản sao
+    let pending: { id: number; debtStatus: string; cooldownUntil: string | null } | null = null;
+    if (cartId != null && /^\d+$/.test(String(cartId))) {
+      const { data, error } = await supabaseAdmin
+        .from("bnplCart")
+        .select("id, debtStatus, cooldownUntil")
+        .eq("id", cartId)
+        .eq("userId", userId)
+        .in("debtStatus", ["pending_48h", "dropped"])
+        .maybeSingle();
+      if (error) throw error;
+      pending = data;
+    }
+    if (decision === "dropped") {
+      if (!pending) return NextResponse.json({ error: "Không tìm thấy món đang hoãn." }, { status: 404 });
+      const { data, error } = await supabaseAdmin.from("bnplCart").update({ debtStatus: "dropped" }).eq("id", pending.id).select().single();
+      if (error) throw error;
+      return NextResponse.json({ ok: true, bnplCart: data, goal: null });
+    }
+    if (!plan) {
+      return NextResponse.json({ error: "Thiếu dữ liệu xác nhận." }, { status: 400 });
     }
     const terms = Number(plan.selectedTerm);
     const left = plan.remainingTerms == null ? terms : Number(plan.remainingTerms);
@@ -45,26 +71,31 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Chuẩn bị dữ liệu lưu bảng bnplCart
+    // Hoàn tác "bỏ món" giữ đồng hồ cũ; hoãn mới hoặc hoãn tiếp thì chạy lại 48 giờ
     const cooldownUntil =
-      decision === "pending_48h"
-        ? new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString()
-        : null;
+      decision !== "pending_48h"
+        ? null
+        : pending?.debtStatus === "dropped"
+          ? pending.cooldownUntil
+          : new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
-    const { data: savedCart, error: cartError } = await supabaseAdmin
-      .from("bnplCart")
-      .insert({
-        userId,
-        provider: plan.provider,
-        itemName: plan.itemName,
-        totalPayable: plan.totalPayable,
-        itemPrice: plan.itemPrice ?? null,
-        selectedTerm: plan.selectedTerm,
-        remainingTerms: decision === "active" ? left : 0,
-        amountPerTerm: plan.amountPerTerm,
-        dueDayOfMonth: plan.dueDayOfMonth,
-        debtStatus: decision,
-        cooldownUntil,
-      })
+    const row = {
+      userId,
+      provider: plan.provider,
+      itemName: plan.itemName,
+      totalPayable: plan.totalPayable,
+      itemPrice: plan.itemPrice ?? null,
+      selectedTerm: plan.selectedTerm,
+      remainingTerms: decision === "active" ? left : 0,
+      amountPerTerm: plan.amountPerTerm,
+      dueDayOfMonth: plan.dueDayOfMonth,
+      debtStatus: decision,
+      cooldownUntil,
+    };
+    const { data: savedCart, error: cartError } = await (pending
+      ? supabaseAdmin.from("bnplCart").update(row).eq("id", pending.id).eq("userId", userId)
+      : supabaseAdmin.from("bnplCart").insert(row)
+    )
       .select()
       .single();
 

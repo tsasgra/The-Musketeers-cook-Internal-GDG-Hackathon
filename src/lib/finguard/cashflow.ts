@@ -23,7 +23,7 @@
 //   - remainingTerms = số kỳ CHƯA trả (không gồm kỳ đã trừ trong số dư).
 
 // 1. KIỂU DỮ LIỆU ĐẦU VÀO (INPUT TYPES)
-export type DebtStatus = "pending_48h" | "saving_jar" | "active" | "paid_off";
+export type DebtStatus = "pending_48h" | "saving_jar" | "active" | "paid_off" | "dropped"; // dropped: món đang hoãn mà người dùng thôi không mua
 
 export interface BnplPlanInput {
   id?: string;

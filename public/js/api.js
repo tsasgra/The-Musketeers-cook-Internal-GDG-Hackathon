@@ -1,7 +1,8 @@
 // Lớp nối các API route Next.js. Mọi trang chỉ gọi FG.backend.*; tài khoản dùng FG.api.request.
 //   POST /api/ocr/extract           FormData { file, mode: "bnpl"|"expense"|"income" } -> { mode, data, parseCheck? }
 //   POST /api/bnpl/analyze          { userId, newBnpl, savingDays? }                    -> { cashflow, health, nudgeMessage }
-//   POST /api/bnpl/confirm          { userId, plan, decision, savingJarOptions? }       -> { ok, bnplCart, goal }
+//   POST /api/bnpl/confirm          { userId, plan, decision, savingJarOptions?, cartId? } -> { ok, bnplCart, goal }
+//                                   (cartId = món đang hoãn: sửa dòng đó; decision "dropped" = bỏ món, không cần plan)
 //   POST /api/transactions/expense  { userId, ocrJson, linkedBnplCartId? }              -> { ok, expense } | 400 { ok:false, reason } | 409
 //   POST /api/transactions/income   { userId, incomeJson }                              -> { ok, income }  | 400 | 409
 //   POST /api/goals                { userId, name, targetAmount, days }                -> { ok, goal }
@@ -85,8 +86,9 @@ window.FG = window.FG || {};
       const body = { userId: userId(), newBnpl, savingDays };
       return remote() ? request('POST', '/api/bnpl/analyze', body) : local().analyze(body);
     },
-    async confirmBnpl(plan, decision, savingJarOptions) {
-      const body = { userId: userId(), plan, decision, savingJarOptions };
+    // cartId: món đang hoãn 48 giờ trên Backend mà quyết định này dành cho (Backend sửa chính dòng đó)
+    async confirmBnpl(plan, decision, savingJarOptions, cartId) {
+      const body = { userId: userId(), plan, decision, savingJarOptions, ...(cartId != null ? { cartId } : {}) };
       if (!remote()) return local().confirm(body);
       const res = await request('POST', '/api/bnpl/confirm', body);
       await local().mirror.confirm(body, res);

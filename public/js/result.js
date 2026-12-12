@@ -233,17 +233,20 @@
     $('actErr').textContent = '';
     $('acts').querySelectorAll('[data-act]').forEach((x) => (x.disabled = true));
     try {
+      // Món từ hàng chờ 48 giờ: Backend sửa chính dòng của nó (cartId), không để lại món chờ cũ
+      const cool = chk.cooldownId ? (await FG.cooldowns.list()).find((c) => c.id === chk.cooldownId) : null;
+      const cartId = cool && FG.backend.isRemote() ? cool.remoteId : undefined;
       if (decision === 'pending_48h' && chk.cooldownId) {
+        // Báo Backend trước; gọi thẳng route vì FG.backend.confirmBnpl sẽ ghi thêm một bản sao món chờ trên máy
+        if (FG.backend.isRemote()) await FG.api.request('POST', '/api/bnpl/confirm', { userId: FG.backend.userId(), plan, decision: 'pending_48h', cartId });
         // Món vừa hết 48 giờ: chạy lại đồng hồ cho chính món đó, không tạo bản sao
         await FG.cooldowns.restart(chk.cooldownId);
-        // Báo Backend; gọi thẳng route vì FG.backend.confirmBnpl sẽ ghi thêm một bản sao món chờ trên máy
-        if (FG.backend.isRemote()) await FG.api.request('POST', '/api/bnpl/confirm', { userId: FG.backend.userId(), plan, decision: 'pending_48h' });
       } else {
         const opts =
           decision === 'saving_jar'
             ? { targetAmount: jar.targetAmount, dailySavingAmount: jar.canBuyNow ? 0 : Math.ceil(jar.remainingAmount / jarDays), initialCapital: jar.initialCapital }
             : undefined;
-        await FG.backend.confirmBnpl(plan, decision, opts);
+        await FG.backend.confirmBnpl(plan, decision, opts, cartId);
       }
       if (decision === 'pending_48h') return done(`Đã hoãn ${name} 48 giờ`, 'goals.html#cool');
       if (decision === 'saving_jar') {

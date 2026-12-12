@@ -279,30 +279,49 @@
     const li = e.target.closest('.cool[data-id]');
     if (!li) return;
     const c = cools.find((x) => x.id === li.dataset.id);
+    // BnplPlanInput của Backend
+    const plan = {
+      provider: FG.providerCode(c.platform),
+      itemName: c.item,
+      totalPayable: c.total,
+      ...(c.itemPrice ? { itemPrice: c.itemPrice } : {}),
+      selectedTerm: c.count,
+      amountPerTerm: c.amount,
+      dueDayOfMonth: c.dueDay || 15,
+    };
     if (e.target.closest('[data-again]')) {
-      // Trang Kết quả đọc chk.plan (BnplPlanInput của Backend)
-      FG.check.set({
-        plan: {
-          provider: FG.providerCode(c.platform),
-          itemName: c.item,
-          totalPayable: c.total,
-          ...(c.itemPrice ? { itemPrice: c.itemPrice } : {}),
-          selectedTerm: c.count,
-          amountPerTerm: c.amount,
-          dueDayOfMonth: c.dueDay || 15,
-        },
-        source: 'cooldown',
-        cooldownId: c.id,
-      });
+      // Trang Kết quả đọc chk.plan
+      FG.check.set({ plan, source: 'cooldown', cooldownId: c.id });
       location.href = 'result.html';
       return;
     }
+    // Tài khoản thật: báo Backend trước, không thì lần tải sau món đã bỏ lại hiện "đang chờ"
+    const tell = async (decision) => {
+      if (!FG.backend.isRemote() || c.remoteId == null) return;
+      try {
+        await FG.api.request('POST', '/api/bnpl/confirm', { userId: FG.backend.userId(), cartId: c.remoteId, decision, plan });
+      } catch (err) {
+        if (err.status !== 404) throw err; // 404: món không còn chờ trên Backend, chỉ cần sửa trên máy
+      }
+    };
     if (e.target.closest('[data-drop]')) {
+      try {
+        await tell('dropped');
+      } catch (err) {
+        FG.toast(err.message);
+        return;
+      }
       await FG.cooldowns.setStatus(c.id, 'dropped');
       await reload();
       FG.toast(`Bạn vừa giữ lại ${num(c.total)} đ`, {
         label: 'Hoàn tác',
         fn: async () => {
+          try {
+            await tell('pending_48h');
+          } catch (err) {
+            FG.toast(err.message);
+            return;
+          }
           await FG.cooldowns.setStatus(c.id, 'waiting');
           await reload();
         },

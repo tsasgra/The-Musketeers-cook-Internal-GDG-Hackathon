@@ -1127,6 +1127,8 @@ window.FG = window.FG || {};
         const localCooldowns = read(K.cool(uid()), []);
         for (const row of data.pending48hList || []) {
           const existing = localCooldowns.find((item) => String(item.remoteId) === String(row.id));
+          // Đã quyết trên máy này (bỏ / chốt / hũ) mà Backend cũ chưa biết: giữ quyết định, không hiện lại "đang chờ"
+          if (existing && existing.status !== 'waiting') continue;
           const next = {
             id: existing ? existing.id : 'remote-' + row.id,
             remoteId: row.id,
