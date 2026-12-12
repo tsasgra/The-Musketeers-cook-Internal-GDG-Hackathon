@@ -130,23 +130,52 @@ async function findDebtLog(userId: string, amount: number, date: string) {
   return log && cart ? { log, cart } : null;
 }
 
+/**
+ * Trừ (-1) hoặc trả lại (+1) một kỳ của khoản nợ. Ghi có điều kiện "remainingTerms / debtStatus vẫn như vừa đọc",
+ * dòng đã bị đổi thì đọc lại và thử lại: hai lần trả / xóa gửi cùng lúc không làm mất kỳ nào.
+ * Trừ kỳ chỉ áp dụng cho khoản đang trả (active). Trả về false nếu không có gì để đổi.
+ */
+export async function shiftDebtTerm(userId: string, cartId: number | string, delta: 1 | -1) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { data: cart, error } = await supabaseAdmin
+      .from("bnplCart")
+      .select("id, selectedTerm, remainingTerms, debtStatus")
+      .eq("id", cartId)
+      .eq("userId", userId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!cart || (delta < 0 && cart.debtStatus !== "active")) return false;
+    const left = Number(cart.remainingTerms ?? 0);
+    const next = delta < 0 ? Math.max(0, left - 1) : Math.min(Number(cart.selectedTerm), left + 1);
+    const status =
+      delta < 0
+        ? next === 0 ? "paid_off" : "active"
+        : // Kỳ cuối vừa trả làm nó thành paid_off; paid_off vì mua thẳng bằng hũ (còn kỳ) thì giữ nguyên
+          cart.debtStatus === "paid_off" && left === 0 ? "active" : cart.debtStatus;
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from("bnplCart")
+      .update({ remainingTerms: next, debtStatus: status })
+      .eq("id", cart.id)
+      .eq("remainingTerms", cart.remainingTerms)
+      .eq("debtStatus", cart.debtStatus)
+      .select("id");
+    if (updateError) throw updateError;
+    if (updated?.length) return true;
+  }
+  throw new Error("Khoản trả góp đang được cập nhật từ nơi khác. Thử lại sau giây lát.");
+}
+
 /** Xóa khoản chi trả góp (hoặc đổi nó sang danh mục khác) thì trả lại kỳ mà POST /api/transactions/expense đã trừ. */
 async function unpayDebtTerm(userId: string, amount: number, date: string) {
-  const hit = await findDebtLog(userId, amount, date);
-  if (!hit) return null;
-  const { log, cart } = hit;
-
-  const { error: delError } = await supabaseAdmin.from("bnplCartLog").delete().eq("id", log.id);
-  if (delError) throw delError;
-  const left = Number(cart.remainingTerms ?? 0);
-  const { error: updateError } = await supabaseAdmin
-    .from("bnplCart")
-    .update({
-      remainingTerms: Math.min(Number(cart.selectedTerm), left + 1),
-      // Kỳ cuối vừa trả làm nó thành paid_off; paid_off vì mua thẳng bằng hũ (còn kỳ) thì giữ nguyên
-      ...(cart.debtStatus === "paid_off" && left === 0 ? { debtStatus: "active" } : {}),
-    })
-    .eq("id", cart.id);
-  if (updateError) throw updateError;
-  return cart.id;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const hit = await findDebtLog(userId, amount, date);
+    if (!hit) return null;
+    // Chỉ lần xóa thực sự lấy được dòng log mới trả lại kỳ (hai lần xóa cùng lúc không cùng trả một kỳ)
+    const { data: gone, error: delError } = await supabaseAdmin.from("bnplCartLog").delete().eq("id", hit.log.id).select("id");
+    if (delError) throw delError;
+    if (!gone?.length) continue;
+    await shiftDebtTerm(userId, hit.cart.id, 1);
+    return hit.cart.id;
+  }
+  return null;
 }

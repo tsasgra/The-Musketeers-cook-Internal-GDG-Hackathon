@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { patchTransaction, deleteTransaction, adjustBalance } from "@/lib/finguard/transactions";
+import { patchTransaction, deleteTransaction, adjustBalance, shiftDebtTerm } from "@/lib/finguard/transactions";
 import { parseExpenseOcr, type OcrExpenseJson } from "@/lib/finguard/anomaly";
 import { getTodayISO } from "@/lib/finguard/backend-helpers";
 import { expenseSchema } from "@/lib/finguard/schema";
@@ -83,30 +83,15 @@ export async function POST(req: NextRequest) {
     await adjustBalance(userId, -tx.amount);
 
     // 5. Nếu là giao dịch trả nợ BNPL -> Ghi bnplCartLog và giảm remainingTerms đi 1
-    if (tx.category === "Trả nợ / Trả góp" && linkedBnplCartId) {
-      const { data: debtRow } = await supabaseAdmin
-        .from("bnplCart")
-        .select("id, remainingTerms")
-        .eq("id", linkedBnplCartId)
-        .eq("userId", userId)
-        .eq("debtStatus", "active") // khoản đã bỏ / đã mua thẳng bằng hũ không trừ kỳ (và không sống lại thành active)
-        .maybeSingle();
-
-      if (debtRow) {
-        await supabaseAdmin.from("bnplCartLog").insert({
-          bnplCartId: debtRow.id,
+    // Chỉ khoản đang trả (active) của chính người dùng bị trừ kỳ: khoản đã bỏ / đã mua thẳng bằng hũ không sống lại
+    if (tx.category === "Trả nợ / Trả góp" && linkedBnplCartId != null && /^\d+$/.test(String(linkedBnplCartId))) {
+      if (await shiftDebtTerm(userId, String(linkedBnplCartId), -1)) {
+        const { error: logError } = await supabaseAdmin.from("bnplCartLog").insert({
+          bnplCartId: Number(linkedBnplCartId),
           amount: tx.amount,
           date: tx.transactionDate,
         });
-
-        const nextTerms = Math.max(0, Number(debtRow.remainingTerms ?? 1) - 1);
-        await supabaseAdmin
-          .from("bnplCart")
-          .update({
-            remainingTerms: nextTerms,
-            debtStatus: nextTerms === 0 ? "paid_off" : "active",
-          })
-          .eq("id", debtRow.id);
+        if (logError) throw logError;
       }
     }
 
