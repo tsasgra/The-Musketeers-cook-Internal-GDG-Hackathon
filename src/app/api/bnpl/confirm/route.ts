@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
       dueDayOfMonth: plan.dueDayOfMonth,
       debtStatus: decision,
       cooldownUntil,
-      // Ngày kỳ đầu: biết kỳ nào đã quá hạn (migration 20261213090000_bnpl_first_due_date)
+      // Ngày kỳ đầu: biết kỳ nào đã quá hạn (migration 20261213030927_bnpl_first_due_date)
       firstDueDate: decision === "active" ? planFirstDueDate(plan, getTodayISO()) : null,
     };
     const save = (r: Record<string, unknown>) =>

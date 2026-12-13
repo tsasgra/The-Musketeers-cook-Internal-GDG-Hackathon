@@ -67,7 +67,7 @@ export async function jarSavedUpTo(goalId: number, upToSaveId: number): Promise<
 /**
  * Ghi một lần nạp (amount > 0) / rút (amount < 0) hũ; trả về số tiền trong hũ sau khi ghi, hoặc null nếu một lần
  * nạp/rút khác gửi cùng lúc làm lần này vượt mục tiêu, số dư khả dụng hay số đang có (không ghi gì).
- * Có hàm SQL move_jar_money (migration 20261213091000): kiểm tra và ghi trong một giao dịch có khóa dòng users,
+ * Có hàm SQL move_jar_money (migration 20261213030942): kiểm tra và ghi trong một giao dịch có khóa dòng users,
  * các lần nạp/rút của một người chạy lần lượt. Database chưa có hàm: ghi rồi kiểm tra lại, bỏ dòng nếu vượt
  * (shortcut: còn khe rất hẹp lúc dòng kia chưa commit, hết khi chạy migration).
  */

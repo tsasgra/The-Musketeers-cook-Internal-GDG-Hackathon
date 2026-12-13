@@ -238,7 +238,7 @@ export function createDb(seed = {}) {
     }
   };
 
-  // Bản JS của supabase/migrations/20261213091000_move_jar_money.sql. Chạy đồng bộ trong một lượt
+  // Bản JS của supabase/migrations/20261213030942_move_jar_money.sql. Chạy đồng bộ trong một lượt
   // nên tương đương giao dịch có khóa dòng users: hai lời gọi cùng lúc chạy lần lượt.
   db.functions = {
     move_jar_money({ p_user_id, p_goal_id, p_amount, p_date }) {
