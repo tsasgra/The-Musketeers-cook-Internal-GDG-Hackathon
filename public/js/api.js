@@ -52,6 +52,8 @@ window.FG = window.FG || {};
       throw new ApiError(0, { error: 'Không kết nối được Backend (' + (FG.config.API_BASE_URL || 'chưa cấu hình') + '). Kiểm tra server hoặc CORS.' });
     }
     const data = await res.json().catch(() => ({}));
+    // Phiên trên server đã hết (cookie quá 7 ngày, đăng xuất ở máy khác...): đăng nhập lại thay vì báo lỗi sai chỗ
+    if (res.status === 401 && data.reason === 'UNAUTHENTICATED' && !/auth\.html$/.test(location.pathname)) FG.auth.expired();
     if (!res.ok) throw new ApiError(res.status, data);
     return data;
   }

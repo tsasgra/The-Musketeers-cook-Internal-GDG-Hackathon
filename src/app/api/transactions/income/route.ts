@@ -11,6 +11,7 @@ export async function POST(req: NextRequest) {
     const { userId: bodyUserId, incomeJson } = body;
     const userId = resolveUserId(req, bodyUserId);
 
+    if (!userId) return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     if (!userId || !incomeJson) {
       return NextResponse.json({ error: "Thiếu userId hoặc dữ liệu thu nhập." }, { status: 400 });
     }

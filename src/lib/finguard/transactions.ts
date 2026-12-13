@@ -57,7 +57,7 @@ const DEBT_CATEGORY = "Trả nợ / Trả góp"; // khoản chi trả một kỳ
 
 /** PATCH /api/transactions/<kind>?id= : sửa giao dịch và bù chênh lệch vào users.balance. */
 export async function patchTransaction(kind: TxKind, userId: string | null, id: string | null, body: Record<string, unknown>) {
-  if (!userId) return { status: 400, body: { error: "Thiếu userId hoặc chưa đăng nhập." } };
+  if (!userId) return { status: 401, body: { error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" } };
   if (!validId(id)) return { status: 400, body: { error: "Mã giao dịch không hợp lệ." } };
   const parsed = parseTxPatch(body, kind);
   if (!parsed.ok) return { status: 400, body: { ok: false, reason: parsed.reason } };
@@ -112,7 +112,7 @@ export async function patchTransaction(kind: TxKind, userId: string | null, id: 
 
 /** DELETE /api/transactions/<kind>?id= : xóa chi thì cộng lại tiền, xóa thu thì trừ đi. */
 export async function deleteTransaction(kind: TxKind, userId: string | null, id: string | null) {
-  if (!userId) return { status: 400, body: { error: "Thiếu userId hoặc chưa đăng nhập." } };
+  if (!userId) return { status: 401, body: { error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" } };
   if (!validId(id)) return { status: 400, body: { error: "Mã giao dịch không hợp lệ." } };
 
   const { data: old, error } = await supabaseAdmin.from(kind).delete().eq("id", id).eq("userId", userId).select("*").maybeSingle();

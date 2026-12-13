@@ -7,9 +7,7 @@ import { resolveUserId } from "@/lib/auth";
 export async function GET(req: NextRequest) {
   try {
     const userId = resolveUserId(req, req.nextUrl.searchParams.get("userId"));
-    if (!userId) {
-      return NextResponse.json({ error: "Thiếu userId hoặc chưa đăng nhập." }, { status: 400 });
-    }
+    if (!userId) return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
 
     const [expenseRes, incomeRes] = await Promise.all([
       supabaseAdmin.from("expense").select("*").eq("userId", userId).order("transactionDate", { ascending: false }),

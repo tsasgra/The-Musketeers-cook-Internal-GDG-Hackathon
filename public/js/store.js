@@ -179,6 +179,12 @@ window.FG = window.FG || {};
       return publicUser(user);
     },
 
+    // Server báo phiên đã hết: bỏ phiên trên máy (không gọi /logout nữa), về trang đăng nhập
+    expired() {
+      localStorage.removeItem(K.session);
+      location.replace('auth.html?expired=1');
+    },
+
     async logout() {
       const user = FG.auth.currentUser();
       try {

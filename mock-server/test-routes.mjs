@@ -486,6 +486,32 @@ check('tệp không phải ảnh -> 400', r.status === 400 && typeof r.data.erro
 r = await ocrCall('expense', new Blob([new Uint8Array(9 * 1024 * 1024)], { type: 'image/jpeg' }));
 check('ảnh lớn hơn 8 MB -> 413', r.status === 413 && typeof r.data.error === 'string', r);
 
+console.log('\nChưa đăng nhập (phiên đã hết, không gửi userId): 401 UNAUTHENTICATED để giao diện đưa về trang đăng nhập');
+{
+  const me = await route('auth/me');
+  const cases = [
+    ['dashboard', dashboard, 'GET', '/api/dashboard'],
+    ['transactions', txRoute, 'GET', '/api/transactions'],
+    ['auth/me', me, 'GET', '/api/auth/me'],
+    ['analyze', analyze, 'POST', '/api/bnpl/analyze', { newBnpl: shoe }],
+    ['confirm', confirm, 'POST', '/api/bnpl/confirm', { plan: shoe, decision: 'active' }],
+    ['deposit', deposit, 'POST', '/api/goals/deposit', { goalId: 1, amount: 1000 }],
+    ['withdraw', withdraw, 'POST', '/api/goals/withdraw', { goalId: 1, amount: 1000 }],
+    ['goals POST', goals, 'POST', '/api/goals', { name: 'x', targetAmount: 1000, days: 10 }],
+    ['expense POST', expense, 'POST', '/api/transactions/expense', { ocrJson: { ...exp } }],
+    ['expense PATCH', expense, 'PATCH', '/api/transactions/expense?id=1', { amount: 1000 }],
+    ['expense DELETE', expense, 'DELETE', '/api/transactions/expense?id=1'],
+    ['income POST', income, 'POST', '/api/transactions/income', { incomeJson: { amount: 1000 } }],
+    ['income DELETE', income, 'DELETE', '/api/transactions/income?id=1'],
+  ];
+  const writes0 = db.writes.length;
+  for (const [name, mod, method, path, body] of cases) {
+    r = await call(mod, method, path, body);
+    check(`${name}: 401 UNAUTHENTICATED`, r.status === 401 && r.data.reason === 'UNAUTHENTICATED', r);
+  }
+  check('không ghi gì vào database', db.writes.length === writes0, db.writes.slice(writes0));
+}
+
 console.log(`\n${pass} đạt, ${fails.length} lỗi`);
 fails.forEach((f) => console.log('  - ' + f));
 process.exit(fails.length ? 1 : 0);

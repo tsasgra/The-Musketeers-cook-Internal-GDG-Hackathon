@@ -14,6 +14,7 @@ export async function POST(req: NextRequest) {
     const userId = resolveUserId(req, bodyUserId);
 
     const depositAmount = Math.round(Number(amount));
+    if (!userId) return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     if (!userId || !goalId || !Number.isFinite(depositAmount) || depositAmount <= 0) {
       return NextResponse.json({ error: "Số tiền nạp vào hũ không hợp lệ." }, { status: 400 });
     }

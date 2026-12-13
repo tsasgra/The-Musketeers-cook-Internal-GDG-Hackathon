@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
     };
     const userId = resolveUserId(req, bodyUserId);
 
+    if (!userId) return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     if (!userId || !decision) {
       return NextResponse.json({ error: "Thiếu dữ liệu xác nhận." }, { status: 400 });
     }

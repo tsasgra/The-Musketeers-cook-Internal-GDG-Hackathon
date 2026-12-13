@@ -6,7 +6,7 @@ export async function GET(req: NextRequest) {
   try {
     const session = getSessionFromRequest(req);
     if (!session) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
+      return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     }
 
     const { data: userRow, error } = await supabaseAdmin
@@ -37,7 +37,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const session = getSessionFromRequest(req);
     if (!session) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
+      return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     }
 
     const body = (await req.json()) as {

@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
     const days = Number(body.days);
 
     if (!userId) {
-      return NextResponse.json({ error: "Bạn cần đăng nhập để tạo Hũ tích lũy." }, { status: 401 });
+      return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     }
     if (!name || !Number.isSafeInteger(targetAmount) || targetAmount <= 0) {
       return NextResponse.json({ error: "Tên hũ và số tiền mục tiêu phải hợp lệ." }, { status: 400 });
@@ -53,7 +53,7 @@ export async function DELETE(req: NextRequest) {
     const userId = resolveUserId(req, req.nextUrl.searchParams.get("userId"));
 
     if (!userId) {
-      return NextResponse.json({ error: "Bạn cần đăng nhập để xóa Hũ tích lũy." }, { status: 401 });
+      return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     }
     if (!goalId || !/^\d+$/.test(goalId)) {
       return NextResponse.json({ error: "Mã Hũ tích lũy không hợp lệ." }, { status: 400 });
@@ -95,7 +95,7 @@ export async function PATCH(req: NextRequest) {
     const userId = resolveUserId(req, req.nextUrl.searchParams.get("userId"));
 
     if (!userId) {
-      return NextResponse.json({ error: "Bạn cần đăng nhập để khóa Hũ tích lũy." }, { status: 401 });
+      return NextResponse.json({ error: "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.", reason: "UNAUTHENTICATED" }, { status: 401 });
     }
     if (!goalId || !/^\d+$/.test(goalId)) {
       return NextResponse.json({ error: "Mã Hũ tích lũy không hợp lệ." }, { status: 400 });

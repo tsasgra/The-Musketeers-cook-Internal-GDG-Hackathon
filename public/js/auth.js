@@ -6,6 +6,7 @@
   }
   const $ = (id) => document.getElementById(id);
   $('brandMark').innerHTML = FG.icon('shield', 17);
+  if (new URLSearchParams(location.search).has('expired')) FG.toast('Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.');
 
   // ---------- Hiện / ẩn mật khẩu ----------
   document.querySelectorAll('[data-eye]').forEach((b) => {
