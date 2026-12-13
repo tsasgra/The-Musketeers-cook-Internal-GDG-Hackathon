@@ -325,7 +325,9 @@
       if (fc.status === 'danger') $('fcChart').classList.add('is-danger');
       if (fc.status === 'warning') $('fcChart').classList.add('is-warn');
       const mk = fc.firstNegative || fc.firstBelow;
-      $('flowNote').textContent = `Dự báo từ số dư khả dụng hôm nay, ${FG.cashflow.incomesOf(profile).length ? `thu nhập ngày ${FG.cashflow.incomesOf(profile).map((x) => x.dayOfMonth).join(', ')} hàng tháng, ` : ''}chi cố định, các kỳ trả góp và khoảng ${num(fc.daily)} đ chi sinh hoạt mỗi ngày.`;
+      $('flowNote').textContent = `Dự báo từ số dư khả dụng hôm nay, ${FG.cashflow.incomesOf(profile).length ? `thu nhập ngày ${FG.cashflow.incomesOf(profile).map((x) => x.dayOfMonth).join(', ')} hàng tháng, ` : ''}chi cố định, các kỳ trả góp${fc.daily ? ` và khoảng ${num(fc.daily)} đ chi sinh hoạt mỗi ngày.` : '. '}`;
+      // Chưa khai báo chi sinh hoạt và chưa có khoản chi nào để ước tính: đường dự báo sẽ đi ngang, nói rõ lý do
+      if (!fc.daily) $('flowNote').insertAdjacentHTML('beforeend', `Chưa tính chi sinh hoạt mỗi ngày: <a href="onboarding.html">điền "Chi sinh hoạt mỗi tháng" ở Thiết lập</a> để FinGuard chia đều cho từng ngày.`);
       fcChart.draw({
         lines: [{ series: fc.series, cls: 'fc-main', label: 'Dự báo' }],
         buffer: fc.buffer,
