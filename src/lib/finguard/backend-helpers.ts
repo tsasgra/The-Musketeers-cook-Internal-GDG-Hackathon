@@ -7,6 +7,7 @@ import {
   type CashflowSimulationResult,
   type DebtStatus,
   nextUnpaidDueDate,
+  termDueDate,
 } from "./cashflow";
 import {
   type ExpenseTransaction,
@@ -139,11 +140,41 @@ export function buildUserProfile(userRow: any, bnplRows: any[], reserve = 0, pay
       amountPerTerm: Number(d.amountPerTerm),
       dueDayOfMonth: Number(d.dueDayOfMonth),
       status: d.debtStatus as DebtStatus,
-      ...(payments && d.debtStatus === "active" && Number.isInteger(Number(d.dueDayOfMonth)) && Number(d.dueDayOfMonth) >= 1 && Number(d.dueDayOfMonth) <= 31
-        ? { firstDueDate: nextUnpaidDueDate(Number(d.dueDayOfMonth), today, payments.get(String(d.id))) }
+      ...(d.debtStatus === "active" && Number.isInteger(Number(d.dueDayOfMonth)) && Number(d.dueDayOfMonth) >= 1 && Number(d.dueDayOfMonth) <= 31
+        ? isoDate(d.firstDueDate)
+          // Biết ngày kỳ đầu (cột firstDueDate): kỳ chưa trả = kỳ thứ (số kỳ đã trả + 1), có thể đã quá hạn
+          ? { firstDueDate: termDueDate(String(d.firstDueDate), Number(d.dueDayOfMonth), Number(d.selectedTerm) - Number(d.remainingTerms ?? d.selectedTerm)) }
+          : payments
+            ? { firstDueDate: nextUnpaidDueDate(Number(d.dueDayOfMonth), today, payments.get(String(d.id))) }
+            : {}
         : {}),
     })),
   };
+}
+
+const isoDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
+
+/**
+ * Ngày đến hạn kỳ đầu lưu vào bnplCart.firstDueDate khi chốt khoản trả góp: plan.firstDueDate nếu có (trang Thiết lập),
+ * không thì như trình duyệt (firstDueAfter / firstDueFromDay): đơn mới = ngày N gần nhất SAU hôm nay,
+ * đã trả k kỳ = ngày N gần nhất kể từ hôm nay lùi k tháng.
+ */
+export function planFirstDueDate(
+  plan: { firstDueDate?: unknown; dueDayOfMonth: number; selectedTerm: number; remainingTerms?: number | null },
+  todayISO: string
+): string {
+  if (isoDate(plan.firstDueDate)) return String(plan.firstDueDate).slice(0, 10);
+  const day = Number(plan.dueDayOfMonth);
+  const paid = Math.max(0, Number(plan.selectedTerm) - Number(plan.remainingTerms ?? plan.selectedTerm));
+  const [y, m] = todayISO.split("-").map(Number);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // ngày N của tháng (tháng này + k)
+  const occ = (k: number) => {
+    const d = new Date(y, m - 1 + k, Math.min(day, new Date(y, m + k, 0).getDate()));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  const next = paid > 0 ? (occ(0) >= todayISO ? 0 : 1) : occ(0) > todayISO ? 0 : 1;
+  return occ(next - paid);
 }
 
 /**

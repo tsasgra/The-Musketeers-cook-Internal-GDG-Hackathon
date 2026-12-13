@@ -146,6 +146,20 @@ function addDays(base: Date, n: number): Date {
   return d;
 }
 
+/** Ngày đến hạn của kỳ thứ k+1 (k = 0 là kỳ đầu firstDueDate), các kỳ sau vào ngày dueDay hằng tháng. */
+export function termDueDate(firstDueDate: string, dueDay: number, k: number): string {
+  if (k <= 0) return firstDueDate.slice(0, 10);
+  const [y, m] = firstDueDate.slice(0, 10).split("-").map(Number);
+  return toISODate(new Date(y, m - 1 + k, Math.min(dueDay, new Date(y, m + k, 0).getDate())));
+}
+
+/** Số kỳ (tính từ kỳ firstDueDate) đã đến hạn tới hết ngày todayISO: kỳ hôm nay + các kỳ quá hạn chưa trả. */
+export function termsDueBy(firstDueDate: string, dueDay: number, todayISO: string, max: number): number {
+  let n = 0;
+  while (n < max && termDueDate(firstDueDate, dueDay, n) <= todayISO) n++;
+  return n;
+}
+
 /**
  * Hạn của kỳ CHƯA trả tiếp theo của khoản nợ đang trả (bnplCart không lưu lịch, chỉ có ngày N hằng tháng).
  * Mỗi lần trả (bnplCartLog.date) được tính cho ngày đến hạn gần nó nhất: trả sớm = kỳ sắp tới, trả trễ = kỳ vừa qua;
@@ -309,6 +323,7 @@ function simulate(
 
       // 4.4 Trừ các kỳ nợ BNPL cũ đang active đến hạn trong ngày (firstDueDate = hạn kỳ chưa trả tiếp theo, nếu biết)
       activeDebts.forEach((debt, idx) => {
+        if (dayIndex === 0 && debt.firstDueDate) return; // đã tính ở 4.4a
         if (termsLeft[idx] > 0 && (!debt.firstDueDate || dateStr >= debt.firstDueDate) && isSameDayOfMonth(date, debt.dueDayOfMonth)) {
           balance -= debt.amountPerTerm;
           termsLeft[idx] -= 1;
@@ -318,6 +333,22 @@ function simulate(
             amount: -debt.amountPerTerm,
           });
         }
+      });
+    }
+
+    // 4.4a Hôm nay: kỳ nợ cũ đến hạn hôm nay hoặc đã quá hạn mà chưa trả (firstDueDate ≤ hôm nay) chưa nằm trong số dư,
+    // trừ hết vào hôm nay (giống FG.cashflow.forecast trên trình duyệt)
+    if (dayIndex === 0) {
+      activeDebts.forEach((debt, idx) => {
+        const n = debt.firstDueDate ? termsDueBy(debt.firstDueDate, debt.dueDayOfMonth, dateStr, termsLeft[idx]) : 0;
+        if (n <= 0) return;
+        balance -= n * debt.amountPerTerm;
+        termsLeft[idx] -= n;
+        events.push({
+          type: "EXISTING_DEBT",
+          label: `${debt.provider}${debt.itemName ? ` (${debt.itemName})` : ""}`,
+          amount: -n * debt.amountPerTerm,
+        });
       });
     }
 

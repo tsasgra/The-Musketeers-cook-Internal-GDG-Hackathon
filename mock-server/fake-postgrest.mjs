@@ -17,7 +17,7 @@ export const SCHEMA = {
   bnplCart: {
     id: c('id'), userId: c('int', { ...NN, fk: 'users' }), screenType: c('text'), provider: c('text'), itemName: c('text'),
     itemPrice: c('int'), totalPayable: c('int'), selectedTerm: c('int'), amountPerTerm: c('int'), dueDayOfMonth: c('int'),
-    isZeroInterest: c('bool'), debtStatus: c('text', NN), remainingTerms: c('int', NN), cooldownUntil: c('ts'),
+    isZeroInterest: c('bool'), debtStatus: c('text', NN), remainingTerms: c('int', NN), cooldownUntil: c('ts'), firstDueDate: c('date'),
   },
   expense: {
     id: c('id'), userId: c('int', { ...NN, fk: 'users' }), isDeduction: c('bool'), amount: c('int', NN), category: c('text', NN),

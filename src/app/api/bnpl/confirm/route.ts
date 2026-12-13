@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
 import type { BnplPlanInput, DebtStatus } from "@/lib/finguard/cashflow";
-import { getTodayISO, loadJarReserve } from "@/lib/finguard/backend-helpers";
+import { getTodayISO, loadJarReserve, planFirstDueDate } from "@/lib/finguard/backend-helpers";
 import { bnplCartSchema } from "@/lib/finguard/schema";
 
 export async function POST(req: NextRequest) {
@@ -107,13 +107,22 @@ export async function POST(req: NextRequest) {
       dueDayOfMonth: plan.dueDayOfMonth,
       debtStatus: decision,
       cooldownUntil,
+      // Ngày kỳ đầu: biết kỳ nào đã quá hạn (migration 20261213090000_bnpl_first_due_date)
+      firstDueDate: decision === "active" ? planFirstDueDate(plan, getTodayISO()) : null,
     };
-    const { data: savedCart, error: cartError } = await (pending
-      ? supabaseAdmin.from("bnplCart").update(row).eq("id", pending.id).eq("userId", userId)
-      : supabaseAdmin.from("bnplCart").insert(row)
-    )
-      .select()
-      .single();
+    const save = (r: Record<string, unknown>) =>
+      (pending
+        ? supabaseAdmin.from("bnplCart").update(r).eq("id", pending.id).eq("userId", userId)
+        : supabaseAdmin.from("bnplCart").insert(r)
+      )
+        .select()
+        .single();
+    let { data: savedCart, error: cartError } = await save(row);
+    // Database chưa chạy migration (chưa có cột firstDueDate): ghi như cũ
+    if (cartError?.code === "PGRST204" && String(cartError.message).includes("firstDueDate")) {
+      const { firstDueDate: _skip, ...legacy } = row;
+      ({ data: savedCart, error: cartError } = await save(legacy));
+    }
 
     if (cartError || !savedCart) {
       throw cartError || new Error("Không thể lưu vào bảng bnplCart.");

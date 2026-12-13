@@ -307,7 +307,14 @@ let bagPay = await payBag('BAG1');
 check('trả kỳ Ba lô hôm nay (13/12, hạn 20/12): còn 2 kỳ, kỳ sau 20/01', bag().remainingTerms === 2 && bagLogs().length === 1 && (await bagNext()) === '2027-01-20', { cart: bag(), logs: bagLogs() });
 r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 430000, category: 'Trả nợ / Trả góp', transactionDate: '2026-12-01', merchant: 'SPayLater' });
 check('sửa ngày 01/12, số tiền 430.000: log đi theo, vẫn còn 2 kỳ', r.status === 200 && bagLogs().length === 1 && bagLogs()[0].date === '2026-12-01' && Number(bagLogs()[0].amount) === 430000 && bag().remainingTerms === 2, bagLogs());
-check('sau khi sửa: lần trả 01/12 tính cho kỳ 20/11, kỳ chưa trả là 20/12', (await bagNext()) === '2026-12-20');
+check('chốt hôm nay 13/12, hạn ngày 20: lưu ngày kỳ đầu 20/12', bag().firstDueDate === '2026-12-20', bag());
+check('biết ngày kỳ đầu: đã trả 1 kỳ thì kỳ chưa trả là 20/01, dù lần trả ghi ngày 01/12', (await bagNext()) === '2027-01-20');
+{
+  const keep = bag().firstDueDate;
+  bag().firstDueDate = null;
+  check('dòng cũ chưa có ngày kỳ đầu: lần trả 01/12 tính cho kỳ 20/11, kỳ chưa trả là 20/12', (await bagNext()) === '2026-12-20');
+  bag().firstDueDate = keep;
+}
 r = await call(expense, 'DELETE', `/api/transactions/expense?id=${bagPay}&userId=1`);
 check('xóa khoản đã sửa ngày: vẫn trả lại kỳ (còn 3), bỏ log', r.status === 200 && r.data.bnplCartId === bagId && bag().remainingTerms === 3 && bagLogs().length === 0, { r, cart: bag() });
 bagPay = await payBag('BAG2');
@@ -315,6 +322,40 @@ r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { use
 check('đổi khoản trả góp sang "Mua sắm": trả lại kỳ (còn 3), bỏ log', r.status === 200 && bag().remainingTerms === 3 && bagLogs().length === 0, { cart: bag(), logs: bagLogs() });
 r = await call(expense, 'PATCH', `/api/transactions/expense?id=${bagPay}`, { userId: 1, amount: 420000, category: 'Trả nợ / Trả góp', transactionDate: VN_TODAY, merchant: 'Shopee' });
 check('đổi lại sang trả góp: không tự trừ kỳ (không biết khoản nợ nào)', r.status === 200 && bag().remainingTerms === 3, bag());
+
+console.log('\nKỳ trả góp quá hạn: trừ vào hôm nay trong dự báo');
+{
+  // Khoản nhập ở trang Thiết lập: kỳ đầu 05/11, 4 kỳ, đã trả 1 -> kỳ 05/12 đã quá hạn, chưa trả
+  r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, itemName: 'Quá hạn', amountPerTerm: 111000, totalPayable: 444000, selectedTerm: 4, remainingTerms: 3, dueDayOfMonth: 5, firstDueDate: '2026-11-05' }, decision: 'active' });
+  const lateId = r.data.bnplCart.id;
+  check('lưu ngày kỳ đầu theo trang Thiết lập', r.status === 200 && rowsOf('bnplCart').find((b) => b.id === lateId).firstDueDate === '2026-11-05', r.data);
+  r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+  const lateEvents = (p) => p.events.filter((e) => /Quá hạn/.test(e.label)).map((e) => e.amount);
+  check('activeDebts: hạn kỳ chưa trả 05/12 (đã quá hạn)', r.data.activeDebts.find((d) => d.id === lateId).nextDueDate === '2026-12-05', r.data.activeDebts.find((d) => d.id === lateId));
+  check('dự báo: kỳ quá hạn trừ vào hôm nay, kỳ sau 05/01', JSON.stringify(lateEvents(r.data.cashflow.timeline[0])) === '[-111000]' && JSON.stringify(lateEvents(r.data.cashflow.timeline.find((p) => p.date === '2027-01-05'))) === '[-111000]', r.data.cashflow.timeline.filter((p) => lateEvents(p).length).map((p) => [p.date, lateEvents(p)]));
+  // Kỳ đầu 05/10, chưa trả kỳ nào: 05/10, 05/11, 05/12 cùng quá hạn -> trừ 3 kỳ hôm nay, còn 1 kỳ 05/01
+  rowsOf('bnplCart').find((b) => b.id === lateId).firstDueDate = '2026-10-05';
+  rowsOf('bnplCart').find((b) => b.id === lateId).remainingTerms = 4;
+  r = await call(dashboard, 'GET', '/api/dashboard?userId=1');
+  check('3 kỳ quá hạn: trừ 333.000 hôm nay, kỳ cuối 05/01', JSON.stringify(lateEvents(r.data.cashflow.timeline[0])) === '[-333000]' && JSON.stringify(lateEvents(r.data.cashflow.timeline.find((p) => p.date === '2027-01-05'))) === '[-111000]' && r.data.cashflow.timeline.filter((p) => lateEvents(p).length).length === 2, r.data.cashflow.timeline.filter((p) => lateEvents(p).length).map((p) => [p.date, lateEvents(p)]));
+  await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: lateId, decision: 'dropped' });
+  // Không gửi ngày kỳ đầu, đã trả 1 kỳ: kỳ tới = ngày N gần nhất kể từ hôm nay, kỳ đầu lùi 1 tháng (như trình duyệt)
+  for (const [day, want] of [[15, '2026-11-15'], [10, '2026-12-10'], [13, '2026-11-13']]) {
+    r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, itemName: 'Đã trả 1', remainingTerms: 2, dueDayOfMonth: day }, decision: 'active' });
+    check(`đã trả 1 kỳ, hạn ngày ${day}: kỳ đầu ${want}`, r.data.bnplCart.firstDueDate === want, r.data.bnplCart.firstDueDate);
+    await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: r.data.bnplCart.id, decision: 'dropped' });
+  }
+
+  // Database chưa chạy migration (không có cột firstDueDate): vẫn chốt được như cũ
+  const { SCHEMA } = await import('./fake-postgrest.mjs');
+  const col = SCHEMA.bnplCart.firstDueDate;
+  delete SCHEMA.bnplCart.firstDueDate;
+  const n0 = rowsOf('bnplCart').length;
+  r = await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, plan: { ...shoe, itemName: 'Chưa migrate' }, decision: 'active' });
+  check('chưa có cột firstDueDate: chốt vẫn 200, thêm đúng 1 dòng', r.status === 200 && rowsOf('bnplCart').length === n0 + 1, r);
+  SCHEMA.bnplCart.firstDueDate = col;
+  if (r.data?.bnplCart) await call(confirm, 'POST', '/api/bnpl/confirm', { userId: 1, cartId: r.data.bnplCart.id, decision: 'dropped' });
+}
 
 console.log('\nTrang Thiết lập: sửa / bỏ khoản nợ đang trả (cartId)');
 const nBefore = rowsOf('bnplCart').length;
