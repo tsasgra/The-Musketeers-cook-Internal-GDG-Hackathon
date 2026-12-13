@@ -122,7 +122,7 @@
     if (e.target.closest('[data-rm]')) {
       const yes = await FG.confirm({
         title: `Bỏ hũ "${g.name}"?`,
-        body: g.isClosed || g.status === 'done' ? 'Bạn có muốn xóa hũ này không?' : g.saved ? `<b>${num(g.saved)} đ</b> trong hũ sẽ quay lại số dư khả dụng.` : 'Hũ này chưa có tiền.',
+        body: 'Xác nhận xóa hũ?',
         ok: 'Bỏ hũ',
         danger: true,
       });
