@@ -185,6 +185,16 @@ export function createDb(seed = {}) {
     if (url.hostname !== 'fake-supabase.local' || !url.pathname.startsWith('/rest/v1/'))
       return new Response(JSON.stringify({ error: 'mạng bị chặn trong bài test: ' + url.hostname }), { status: 503 });
     const table = decodeURIComponent(url.pathname.slice('/rest/v1/'.length));
+    // Hàm SQL (supabase.rpc): chạy bản JS trong db.functions; xóa khỏi đó = database chưa chạy migration (PGRST202)
+    if (table.startsWith('rpc/')) {
+      const name = table.slice(4);
+      const json = { 'content-type': 'application/json' };
+      if (!db.functions[name])
+        return new Response(JSON.stringify({ code: 'PGRST202', details: null, hint: null, message: `Could not find the function public.${name} in the schema cache` }), { status: 404, headers: json });
+      const args = JSON.parse(init.body || '{}');
+      writes.push({ method: 'RPC', table: name, body: args });
+      return new Response(JSON.stringify(db.functions[name](args)), { status: 200, headers: json });
+    }
     const params = url.searchParams;
     const wantsObject = (headers.get('accept') || '').includes('application/vnd.pgrst.object+json');
     const representation = (headers.get('prefer') || '').includes('return=representation');
@@ -226,6 +236,27 @@ export function createDb(seed = {}) {
       if (!(e instanceof PgError)) throw e;
       return new Response(JSON.stringify({ code: e.code, details: null, hint: null, message: e.message }), { status: e.status, headers: { 'content-type': 'application/json' } });
     }
+  };
+
+  // Bản JS của supabase/migrations/20261213091000_move_jar_money.sql. Chạy đồng bộ trong một lượt
+  // nên tương đương giao dịch có khóa dòng users: hai lời gọi cùng lúc chạy lần lượt.
+  db.functions = {
+    move_jar_money({ p_user_id, p_goal_id, p_amount, p_date }) {
+      if (!p_amount) return { status: 'invalid' };
+      const user = tables.users.find((u) => u.id === p_user_id);
+      if (!user) return { status: 'not_found' };
+      const goal = tables.goals.find((g) => g.id === p_goal_id && g.userId === p_user_id && !g.isArchived && !g.isClosed);
+      if (!goal) return { status: 'not_found' };
+      const saved = tables.saveGoals.filter((s) => s.goalId === p_goal_id).reduce((a, s) => a + Number(s.amount), 0);
+      if (p_amount > 0) {
+        if (saved + p_amount > goal.amount) return { status: 'over_target', savedAmount: saved, targetAmount: goal.amount };
+        const open = new Set(tables.goals.filter((g) => !g.isClosed && !g.isArchived).map((g) => g.id));
+        const reserve = tables.saveGoals.filter((s) => s.userId === p_user_id && open.has(s.goalId)).reduce((a, s) => a + Number(s.amount), 0);
+        if (p_amount > user.balance - reserve) return { status: 'over_balance', available: Math.max(0, user.balance - reserve) };
+      } else if (saved + p_amount < 0) return { status: 'over_saved', savedAmount: saved };
+      db.insert('saveGoals', { goalId: p_goal_id, userId: p_user_id, amount: p_amount, date: p_date });
+      return { status: 'ok', savedAmount: saved + p_amount, targetAmount: goal.amount };
+    },
   };
 
   for (const [t, rows] of Object.entries(seed)) db.insert(t, rows);

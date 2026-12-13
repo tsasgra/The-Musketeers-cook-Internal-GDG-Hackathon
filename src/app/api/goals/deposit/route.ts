@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { getTodayISO, loadJarReserve, jarSavedUpTo } from "@/lib/finguard/backend-helpers";
+import { loadJarReserve, recordJarMove } from "@/lib/finguard/backend-helpers";
 
 export async function POST(req: NextRequest) {
   try {
@@ -61,25 +61,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Insert giao dịch nạp vào bảng saveGoals
-    const { data: saveRow, error: saveError } = await supabaseAdmin
-      .from("saveGoals")
-      .insert({
-        goalId: goal.id,
-        userId,
-        amount: depositAmount,
-        date: getTodayISO(),
-      })
-      .select("id")
-      .single();
-
-    if (saveError || !saveRow) throw saveError || new Error("Không lưu được lần nạp.");
-
-    // Kiểm tra lại sau khi ghi (lần nạp khác gửi cùng lúc): vượt mục tiêu hoặc số dư khả dụng thì bỏ dòng vừa ghi
-    const [savedAmount, reserveNow] = await Promise.all([jarSavedUpTo(goal.id, saveRow.id), loadJarReserve(userId, saveRow.id)]);
-    if (savedAmount > targetAmount || Number(userRes.data.balance ?? 0) - reserveNow < 0) {
-      const { error: undoError } = await supabaseAdmin.from("saveGoals").delete().eq("id", saveRow.id);
-      if (undoError) throw undoError;
+    // 3. Ghi lần nạp vào saveGoals; kiểm tra lại cùng lúc ghi (lần nạp khác gửi cùng lúc)
+    const savedAmount = await recordJarMove(goal, userId, depositAmount, Number(userRes.data.balance ?? 0));
+    if (savedAmount == null) {
       return NextResponse.json(
         { error: "Hũ vừa được nạp từ nơi khác nên lần nạp này vượt mục tiêu hoặc số dư khả dụng. Tải lại và thử lại." },
         { status: 409 }

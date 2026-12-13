@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveUserId } from "@/lib/auth";
-import { getTodayISO, jarSavedUpTo } from "@/lib/finguard/backend-helpers";
+import { recordJarMove } from "@/lib/finguard/backend-helpers";
 
 // Rút tiền khỏi Hũ tích lũy: ghi một dòng âm vào saveGoals (không rút quá số đang có trong hũ)
 export async function POST(req: NextRequest) {
@@ -46,23 +46,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: saveRow, error: saveError } = await supabaseAdmin
-      .from("saveGoals")
-      .insert({
-        goalId: goal.id,
-        userId,
-        amount: -withdrawAmount,
-        date: getTodayISO(),
-      })
-      .select("id")
-      .single();
-    if (saveError || !saveRow) throw saveError || new Error("Không lưu được lần rút.");
-
-    // Kiểm tra lại sau khi ghi (lần rút khác gửi cùng lúc): hũ âm thì bỏ dòng vừa ghi
-    const savedAmount = await jarSavedUpTo(goal.id, saveRow.id);
-    if (savedAmount < 0) {
-      const { error: undoError } = await supabaseAdmin.from("saveGoals").delete().eq("id", saveRow.id);
-      if (undoError) throw undoError;
+    // Ghi lần rút; kiểm tra lại cùng lúc ghi (lần rút khác gửi cùng lúc làm hũ âm)
+    const savedAmount = await recordJarMove(goal, userId, -withdrawAmount);
+    if (savedAmount == null) {
       return NextResponse.json(
         { error: "Hũ vừa được rút từ nơi khác nên không còn đủ tiền cho lần rút này. Tải lại và thử lại." },
         { status: 409 }

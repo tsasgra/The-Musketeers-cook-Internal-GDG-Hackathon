@@ -56,12 +56,46 @@ export async function loadJarReserve(userId: string, upToSaveId?: number): Promi
 /**
  * Tiền trong một hũ tính tới dòng saveGoals upToSaveId (gồm nó). Hai lần nạp / rút gửi cùng lúc đều qua bước
  * kiểm tra trước khi ghi; tính lại chỉ với các dòng ghi trước để dòng ghi sau là dòng bị bỏ nếu vượt giới hạn.
- * shortcut: còn một khe rất hẹp (dòng đã nhận id nhưng chưa commit lúc dòng kia tính lại); cần hàm SQL có khóa dòng nếu muốn chặn tuyệt đối.
+ * Chỉ dùng khi database chưa có hàm move_jar_money (xem recordJarMove).
  */
 export async function jarSavedUpTo(goalId: number, upToSaveId: number): Promise<number> {
   const { data, error } = await supabaseAdmin.from("saveGoals").select("amount").eq("goalId", goalId).lte("id", upToSaveId);
   if (error) throw error;
   return (data ?? []).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
+}
+
+/**
+ * Ghi một lần nạp (amount > 0) / rút (amount < 0) hũ; trả về số tiền trong hũ sau khi ghi, hoặc null nếu một lần
+ * nạp/rút khác gửi cùng lúc làm lần này vượt mục tiêu, số dư khả dụng hay số đang có (không ghi gì).
+ * Có hàm SQL move_jar_money (migration 20261213091000): kiểm tra và ghi trong một giao dịch có khóa dòng users,
+ * các lần nạp/rút của một người chạy lần lượt. Database chưa có hàm: ghi rồi kiểm tra lại, bỏ dòng nếu vượt
+ * (shortcut: còn khe rất hẹp lúc dòng kia chưa commit, hết khi chạy migration).
+ */
+export async function recordJarMove(goal: { id: number; amount: number }, userId: string, amount: number, balance = 0): Promise<number | null> {
+  const date = getTodayISO();
+  const { data, error } = await supabaseAdmin.rpc("move_jar_money", {
+    p_user_id: Number(userId),
+    p_goal_id: Number(goal.id),
+    p_amount: amount,
+    p_date: date,
+  });
+  if (!error) return data?.status === "ok" ? Number(data.savedAmount) : null;
+  if (error.code !== "PGRST202") throw error; // PGRST202 = chưa có hàm
+
+  const { data: saveRow, error: saveError } = await supabaseAdmin
+    .from("saveGoals")
+    .insert({ goalId: goal.id, userId, amount, date })
+    .select("id")
+    .single();
+  if (saveError || !saveRow) throw saveError || new Error("Không lưu được lần nạp / rút.");
+  const [saved, reserve] = await Promise.all([
+    jarSavedUpTo(goal.id, saveRow.id),
+    amount > 0 ? loadJarReserve(userId, saveRow.id) : Promise.resolve(0),
+  ]);
+  if (saved >= 0 && saved <= Number(goal.amount ?? 0) && (amount < 0 || balance - reserve >= 0)) return saved;
+  const { error: undoError } = await supabaseAdmin.from("saveGoals").delete().eq("id", saveRow.id);
+  if (undoError) throw undoError;
+  return null;
 }
 
 // Danh mục chi sinh hoạt (= VARIABLE của public/js/cashflow.js: food, coffee, transport, shopping, entertainment, health, other-expense)
