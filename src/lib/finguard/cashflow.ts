@@ -119,6 +119,9 @@ export interface CashflowSimulationResult {
     weeklyCutTarget: number;   // Mức cắt giảm chi tiêu/tuần tối thiểu để không thủng ở bất kỳ mốc nào
     weeksCount: number;        // Số tuần tính tới mốc căng thẳng nhất
     bindingDate: string;       // Ngày rơi vào mốc căng thẳng nhất
+    bindingAmount: number;     // Số tiền phải bù trước bindingDate (thâm hụt tăng thêm tại mốc đó)
+    bindingDays: number;       // Số ngày từ hôm nay tới bindingDate; dưới 7 ngày thì báo số cần bù, không quy ra mức/tuần
+    peakDate: string;          // Ngày đầu tiên thâm hụt tăng thêm chạm maxExtraDeficit
   } | null;
   timeline: DailyCashflowPoint[];
 }
@@ -554,10 +557,15 @@ export function runCashflowEngine(
           binding = x;
         }
       }
+      // Mốc thiếu nhiều nhất (cùng số với maxExtraDeficit), lấy ngày đầu tiên chạm mức đó
+      const peak = extras.find((x) => x.extra === maxExtraDeficit) ?? binding;
       compensationPlan = {
         weeklyCutTarget,
         weeksCount: Math.max(1, Math.ceil(binding.dayIndex / 7)),
         bindingDate: binding.date,
+        bindingAmount: binding.extra,
+        bindingDays: binding.dayIndex,
+        peakDate: peak.date,
       };
     }
   }

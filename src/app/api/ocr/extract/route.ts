@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractImageToJson, getTodayISO } from "@/lib/finguard/backend-helpers";
+import { extractImageToJson, GeminiError, getTodayISO } from "@/lib/finguard/backend-helpers";
 import { parseExpenseOcr } from "@/lib/finguard/anomaly";
 
 export async function POST(req: NextRequest) {
@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ mode, data });
   } catch (error: any) {
     console.error("OCR Extract Error:", error);
+    if (error instanceof GeminiError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json(
       { error: error.message || "Lỗi trích xuất ảnh từ Gemini." },
       { status: 500 }

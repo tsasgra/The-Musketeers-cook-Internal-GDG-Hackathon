@@ -486,6 +486,56 @@ check('tệp không phải ảnh -> 400', r.status === 400 && typeof r.data.erro
 r = await ocrCall('expense', new Blob([new Uint8Array(9 * 1024 * 1024)], { type: 'image/jpeg' }));
 check('ảnh lớn hơn 8 MB -> 413', r.status === 413 && typeof r.data.error === 'string', r);
 
+console.log('\nGemini: tắt suy nghĩ, có hạn giờ, model chính lỗi thì dùng model dự phòng, báo lỗi tiếng Việt');
+{
+  const realFetch = globalThis.fetch;
+  let calls = [];
+  // Giả API Gemini: ghi lại model + thinkingConfig của từng lần gọi, trả lời theo answer(model)
+  const fake = (answer) => async (url, init) => {
+    const m = String(url).match(/models\/([^:/?]+):generateContent/);
+    if (!m) return realFetch(url, init);
+    calls.push({ model: m[1], thinking: JSON.parse(init.body).generationConfig?.thinkingConfig, signal: !!init.signal });
+    return answer(m[1]);
+  };
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const ok = (obj) => json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(obj) }] }, finishReason: 'STOP' }] });
+  const err = (code) => json(code, { error: { code, message: 'This model is currently experiencing high demand.', status: 'UNAVAILABLE' } });
+  const receipt = { isDeduction: true, amount: 45000, merchant: 'Cà phê Góc Phố', category: 'Cà phê', paymentMethod: 'MOMO', transactionDate: VN_TODAY, transactionTime: '12:15', transactionId: 'X1' };
+  try {
+    globalThis.fetch = fake((model) => (model === 'gemini-2.5-flash' ? err(503) : ok(receipt)));
+    r = await ocrCall('expense');
+    check('model chính 503 -> model dự phòng đọc được: 200', r.status === 200 && r.data.data && r.data.data.amount === 45000, r);
+    check('gọi gemini-2.5-flash (thinkingBudget 0) rồi gemini-3.5-flash-lite (MINIMAL), lần nào cũng có hạn giờ', calls.length === 2 && calls[0].model === 'gemini-2.5-flash' && calls[0].thinking && calls[0].thinking.thinkingBudget === 0 && calls[1].model === 'gemini-3.5-flash-lite' && calls[1].thinking && calls[1].thinking.thinkingLevel === 'MINIMAL' && calls.every((c) => c.signal), calls);
+    calls = [];
+    globalThis.fetch = fake(() => ok(receipt));
+    r = await ocrCall('expense');
+    check('model chính trả lời: chỉ gọi 1 lần', r.status === 200 && calls.length === 1, calls);
+    globalThis.fetch = fake(() => err(503));
+    r = await ocrCall('bnpl');
+    check('cả hai quá tải -> 503, câu tiếng Việt, không lộ JSON lỗi của Gemini', r.status === 503 && /quá tải/.test(r.data.error) && !/UNAVAILABLE/.test(r.data.error), r);
+    globalThis.fetch = fake(() => { throw new DOMException('This operation was aborted', 'AbortError'); });
+    r = await ocrCall('bnpl');
+    check('quá giờ -> 504 "quá 15 giây"', r.status === 504 && /15 giây/.test(r.data.error), r);
+    globalThis.fetch = fake(() => err(400));
+    r = await ocrCall('bnpl');
+    check('Gemini báo không đọc được ảnh (400) -> 422', r.status === 422 && typeof r.data.error === 'string', r);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+console.log('\nBù đắp khi vẫn chốt đơn: mốc thiếu gần thì có số cần bù, không chỉ mức/tuần');
+{
+  const big = (due) => ({ provider: 'KREDIVO', itemName: 'Laptop', itemPrice: 30000000, totalPayable: 30000000, selectedTerm: 1, amountPerTerm: 30000000, dueDayOfMonth: Number(due.slice(8, 10)), firstDueDate: due, isZeroInterest: true });
+  r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: big('2026-12-14') });
+  const p = r.data.cashflow && r.data.cashflow.compensationPlan;
+  check('thiếu từ ngày mai: bindingDays 1, bindingDate 14/12, weeklyCutTarget = bindingAmount × 7', r.data.cashflow.compensationStatus === 'AVAILABLE' && p && p.bindingDays === 1 && p.bindingDate === '2026-12-14' && p.bindingAmount > 0 && p.weeklyCutTarget === Math.ceil(p.bindingAmount * 7), p);
+  check('peakDate là ngày đầu tiên thiếu nhiều nhất (maxExtraDeficit)', p && p.peakDate >= p.bindingDate && r.data.cashflow.maxExtraDeficit >= p.bindingAmount, { p, max: r.data.cashflow.maxExtraDeficit });
+  r = await call(analyze, 'POST', '/api/bnpl/analyze', { userId: 1, newBnpl: big('2026-12-21') });
+  const q = r.data.cashflow && r.data.cashflow.compensationPlan;
+  check('thiếu sau 8 ngày: bindingDays 8 (giao diện vẫn báo mức/tuần)', q && q.bindingDays === 8 && q.bindingDate === '2026-12-21' && q.weeksCount === 2, q);
+}
+
 console.log('\nChưa đăng nhập (phiên đã hết, không gửi userId): 401 UNAUTHENTICATED để giao diện đưa về trang đăng nhập');
 {
   const me = await route('auth/me');

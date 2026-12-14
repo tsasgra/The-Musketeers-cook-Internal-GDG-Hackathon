@@ -16,15 +16,27 @@
   // ---------- Tổng quan ----------
   function renderSum() {
     const saved = FG.calc.reserved(goals);
-    const avoided = cools.filter((c) => c.status === 'dropped').reduce((a, c) => a + (c.total || 0), 0);
+    const dropped = cools.filter((c) => c.status === 'dropped');
+    const avoided = dropped.reduce((a, c) => a + (c.total || 0), 0);
+    // Phần lãi/phí trong số đã tránh = tổng phải trả − giá mua thẳng (chỉ món có giá mua thẳng)
+    const fees = dropped.reduce((a, c) => a + (c.itemPrice > 0 ? Math.max(0, (c.total || 0) - c.itemPrice) : 0), 0);
     const waiting = cools.filter((c) => c.status === 'waiting').length;
     const avail = FG.calc.available(FG.auth.currentUser(), txs, goals); // tài khoản thật: users.balance vừa tải
     $('glSum').innerHTML = `
-      <div><dt>Đã tránh mua bốc đồng</dt><dd class="num is-income">${num(avoided)}<small>đ</small></dd></div>
+      <div><dt>Đã tránh mua bốc đồng</dt><dd class="num is-income">${
+        avoided ? `<a class="sum-link" href="#history" title="Xem các món đã quyết định không mua">${num(avoided)}<small>đ</small></a>` : `0<small>đ</small>`
+      }</dd>${
+        dropped.length ? `<p class="sum-why">Từ ${dropped.length} món đã hoãn 48 giờ rồi quyết định không mua${fees ? `, trong đó ${num(fees)} đ là lãi/phí trả góp` : ''}.</p>` : ''
+      }</div>
       <div><dt>Đang để trong hũ</dt><dd class="num">${num(saved)}<small>đ</small></dd></div>
       <div><dt>Số dư khả dụng</dt><dd class="num${avail < 0 ? ' is-negative' : ''}">${avail < 0 ? '−' : ''}${num(Math.abs(avail))}<small>đ</small></dd></div>
       <div class="count"><dt>Đang chờ</dt><dd class="num">${waiting} món</dd></div>`;
   }
+
+  // Bấm số "Đã tránh mua bốc đồng": mở mục Đã quyết định, trình duyệt tự cuộn tới #history
+  $('glSum').addEventListener('click', (e) => {
+    if (e.target.closest('.sum-link')) $('history').open = true;
+  });
 
   // ---------- Hũ ----------
   function jarCard(g) {

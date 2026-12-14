@@ -18,7 +18,7 @@ window.FG = window.FG || {};
     demoVersion: 'fg_demo_v',
     guest: 'fg_guest',
   };
-  const DEMO_VERSION = '4'; // tăng khi đổi kịch bản demo để dữ liệu cũ trên máy được làm mới
+  const DEMO_VERSION = '5'; // tăng khi đổi kịch bản demo để dữ liệu cũ trên máy được làm mới
   const read = (k, d) => {
     try {
       const v = JSON.parse(localStorage.getItem(k));
@@ -1330,6 +1330,7 @@ window.FG = window.FG || {};
         count: c.count,
         amount: c.amount,
         dueDay: c.dueDay,
+        ...(c.itemPrice ? { itemPrice: c.itemPrice } : {}),
         status: c.status,
         createdAt: new Date(now - c.hoursAgo * 3600e3).toISOString(),
         until: new Date(now - c.hoursAgo * 3600e3 + COOL_MS).toISOString(),
@@ -1386,7 +1387,7 @@ window.FG = window.FG || {};
         { platform: 'MoMo Trả sau', item: 'Áo khoác gió', amount: 200000, count: 3, paid: 0, dueDay: 15 },
       ],
       goals: [{ name: 'Quỹ dự phòng', target: 2000000, saved: 500000, perDay: 25000, days: 60 }],
-      cooldowns: [{ name: 'Tai nghe gaming', platform: 'Kredivo', total: 890000, count: 3, amount: 297000, dueDay: 5, status: 'dropped', hoursAgo: 70 }],
+      cooldowns: [{ name: 'Tai nghe gaming', platform: 'Kredivo', itemPrice: 820000, total: 890000, count: 3, amount: 297000, dueDay: 5, status: 'dropped', hoursAgo: 70 }],
     },
   };
 })(window.FG);

@@ -111,6 +111,13 @@
     });
   }
 
+  // ---------- Giá trị FinGuard tạo ra: tổng các món đã hoãn 48 giờ rồi quyết định không mua ----------
+  async function renderSaved() {
+    const avoided = (await FG.cooldowns.list()).filter((c) => c.status === 'dropped').reduce((a, c) => a + (c.total || 0), 0);
+    $('balSaved').hidden = !avoided;
+    $('balSaved').innerHTML = avoided ? `${FG.icon('shield', 14)}Đã tránh mua bốc đồng: <b class="num">${num(avoided)} đ</b>` : '';
+  }
+
   // ---------- Nhắc nợ: kỳ trả góp trong 3 ngày tới / quá hạn, món hoãn đã hết 48 giờ ----------
   async function renderRemind() {
     const today = FG.date.today();
@@ -559,6 +566,7 @@
     renderBalance();
     renderPlan();
     renderRemind();
+    renderSaved();
     renderDues();
     renderMonth();
     setView(view);

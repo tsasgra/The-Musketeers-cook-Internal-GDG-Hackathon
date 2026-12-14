@@ -223,6 +223,7 @@ Giúp người dùng **nhìn thấy trực quan** số tiền trong ví trồi s
 3. **Nút 3 (Phụ / Cảnh báo kèm điều kiện): "Vẫn chốt đơn"**
    * Đọc dữ liệu từ **`cashflow.compensationStatus`** và **`cashflow.compensationPlan`**:
      * Nếu `compensationStatus === "AVAILABLE"` và `compensationPlan !== null`: Hiện dòng nhắc điều kiện ngay trên/dưới nút: *"Để không thủng ví trước mốc căng nhất (`compensationPlan.bindingDate`), bạn phải cắt giảm chi tiêu ít nhất **`compensationPlan.weeklyCutTarget`đ/tuần** trong **`compensationPlan.weeksCount` tuần** tới."*
+     * Nếu `compensationPlan.bindingDays < 7` (mốc thiếu ở rất gần, quy ra mức/tuần sẽ phóng đại): thay bằng *"Để không thủng ví, bạn cần bù ít nhất **`compensationPlan.bindingAmount`đ** trước ngày `compensationPlan.bindingDate`"*, thêm *", tổng cộng **`cashflow.maxExtraDeficit`đ** trước ngày `compensationPlan.peakDate`"* khi `maxExtraDeficit > bindingAmount`.
      * Nếu `compensationStatus === "NO_TIME"`: Cảnh báo *"Ví đã thủng ngay hôm nay, không còn đủ thời gian cắt giảm chi tiêu để bù đắp."*
    * **Hành động:** Gọi `POST /api/bnpl/confirm` với `decision: "active"`.
 

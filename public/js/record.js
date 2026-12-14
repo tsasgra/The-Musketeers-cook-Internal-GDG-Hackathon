@@ -195,6 +195,7 @@
     $('amountSign').textContent = inc ? '+' : '−';
     $('amountLabel').textContent = inc ? 'Số tiền thu' : 'Số tiền chi';
     $('note').placeholder = inc ? 'Ví dụ: Lương part-time tháng này' : 'Ví dụ: Cơm trưa với nhóm';
+    $('sampleBtn').hidden = inc || !!editing; // hóa đơn mẫu là khoản chi
     $('saveBtn').textContent = editing ? 'Lưu thay đổi' : inc ? 'Lưu khoản thu' : 'Lưu khoản chi';
     renderCategories();
     renderQuick();
@@ -281,36 +282,46 @@
       r.onload = () => res(r.result);
       r.readAsDataURL(blob);
     });
-  FG.dropzone(
-    $('scanStrip'),
-    async (file, err) => {
-      $('scanErr').textContent = '';
-      if (err) return ($('scanErr').textContent = err.message);
-      if (scanning) return;
-      scanning = true;
-      const strip = $('scanStrip');
-      strip.classList.add('is-busy');
-      $('scanTitle').textContent = 'AI đang đọc ảnh…';
-      $('scanIc').innerHTML = '<i class="spin" aria-hidden="true"></i>';
-      try {
-        const img = await FG.image.compress(file);
-        const small = await FG.image.compress(file, 360, 0.72);
-        // chỉ dùng blob (gửi đi, đổi sang data URL): bỏ ngay object URL để không rò bộ nhớ
-        URL.revokeObjectURL(img.url);
-        URL.revokeObjectURL(small.url);
-        const res = await FG.backend.ocrExtract(img.blob, state.type, (file.name || 'image').replace(/\.\w+$/, '') + '.jpg');
-        openReview(res, await toDataURL(small.blob));
-      } catch (e) {
-        $('scanErr').textContent = e.message || 'Chưa đọc được ảnh. Thử ảnh rõ hơn hoặc nhập tay.';
-      } finally {
-        scanning = false;
-        strip.classList.remove('is-busy');
-        $('scanTitle').textContent = 'Quét ảnh hóa đơn hoặc biến động số dư';
-        $('scanIc').innerHTML = FG.icon('scan', 22);
-      }
-    },
-    { enabled: () => !document.querySelector('dialog[open]'), pasteBtn: $('pasteBtn') }
-  );
+  async function scan(file, err) {
+    $('scanErr').textContent = '';
+    if (err) return ($('scanErr').textContent = err.message);
+    if (scanning) return;
+    scanning = true;
+    const strip = $('scanStrip');
+    strip.classList.add('is-busy');
+    $('scanTitle').textContent = 'AI đang đọc ảnh…';
+    $('scanIc').innerHTML = '<i class="spin" aria-hidden="true"></i>';
+    try {
+      const img = await FG.image.compress(file);
+      const small = await FG.image.compress(file, 360, 0.72);
+      // chỉ dùng blob (gửi đi, đổi sang data URL): bỏ ngay object URL để không rò bộ nhớ
+      URL.revokeObjectURL(img.url);
+      URL.revokeObjectURL(small.url);
+      const res = await FG.backend.ocrExtract(img.blob, state.type, (file.name || 'image').replace(/\.\w+$/, '') + '.jpg');
+      openReview(res, await toDataURL(small.blob));
+    } catch (e) {
+      $('scanErr').textContent = e.message || 'Chưa đọc được ảnh. Thử ảnh rõ hơn hoặc nhập tay.';
+    } finally {
+      scanning = false;
+      strip.classList.remove('is-busy');
+      $('scanTitle').textContent = 'Quét ảnh hóa đơn hoặc biến động số dư';
+      $('scanIc').innerHTML = FG.icon('scan', 22);
+    }
+  }
+  FG.dropzone($('scanStrip'), scan, { enabled: () => !document.querySelector('dialog[open]'), pasteBtn: $('pasteBtn') });
+
+  // Hóa đơn mẫu: biên lai giả (img/sample-receipt.svg) mang giờ, ngày hôm nay và mã giao dịch mới,
+  // để người mới thử đọc hóa đơn ngay và lần thử sau không bị coi là ghi trùng
+  $('sampleBtn').innerHTML = FG.icon('image', 16) + 'Hóa đơn mẫu';
+  $('sampleBtn').addEventListener('click', async () => {
+    const now = new Date();
+    const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const svg = (await (await fetch('img/sample-receipt.svg')).text())
+      .replaceAll('__TIME__', hm)
+      .replaceAll('__DATE__', FG.date.today().split('-').reverse().join('/'))
+      .replaceAll('__TXID__', String(now.getTime()).slice(-10));
+    scan(new File([svg], 'hoa-don-mau.png', { type: 'image/svg+xml' }));
+  });
 
   // ----- Review Card 2 (chi tiêu) & 3 (thu nhập) -----
   const EXPENSE_ERRORS = {

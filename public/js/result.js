@@ -21,6 +21,7 @@
   const plan = chk.plan;
   const name = plan.itemName || 'Đơn trả góp';
   let r = null;
+  let txs = []; // giao dịch để gợi ý nhóm chi nên bớt
   let jarDays = 30;
   let safeDaily = null; // đ/ngày còn dư an toàn để bỏ vào hũ (null = chưa tải được)
 
@@ -38,11 +39,15 @@
       .replace(/(\d) VND\b/g, '$1 đ');
 
   // ---------- Khối 1 ----------
+  // Cảnh báo về tốc độ chi tiêu của anomaly.ts (không phải cảnh báo nợ)
+  const PACE_ALERTS = ['SPENDING_PACE', 'BUDGET_EXCEEDED', 'CATEGORY_OVERSPEND', 'DAILY_SPIKE'];
   function renderVerdict() {
     const { cashflow: cf, health } = r;
-    const tone = health.severity === 'DANGER' || cf.status === 'DANGER' ? 'danger' : health.severity === 'WARNING' ? 'warning' : 'safe';
+    // Đỏ chỉ khi số dư thủng ngưỡng an toàn; số dư vẫn trên ngưỡng mà có cảnh báo chi tiêu/nợ thì vàng
+    const tone = cf.status === 'DANGER' ? 'danger' : health.severity === 'DANGER' || health.severity === 'WARNING' ? 'warning' : 'safe';
     $('verdict').className = 'verdict ' + FG.STATUS[tone].cls;
-    const label = { safe: 'Ví an toàn', warning: 'Cần cân nhắc', danger: 'Rủi ro thủng ví' }[tone];
+    const pace = (health.alerts || []).some((a) => a.severity !== 'INFO' && PACE_ALERTS.includes(a.code));
+    const label = tone === 'warning' && pace ? 'Cần chú ý tốc độ chi tiêu' : { safe: 'Ví an toàn', warning: 'Cần cân nhắc', danger: 'Rủi ro thủng ví' }[tone];
     $('vdTop').innerHTML = `${FG.statusPill(tone, label)}<span class="vd-item"><b>${FG.esc(name)}</b><span>, ${FG.esc(FG.provider(plan.provider))} ${plan.selectedTerm} × ${num(plan.amountPerTerm)} đ</span></span>`;
     const fd = cf.firstDeficit;
     if (fd) {
@@ -118,6 +123,15 @@
   }
 
   // ---------- Khối 3 ----------
+  // Gợi ý bù đắp: 1–2 nhóm chi không thiết yếu tốn nhiều nhất tháng này
+  const OPTIONAL = ['coffee', 'entertainment', 'shopping'];
+  function cutTip() {
+    const top = FG.calc
+      .byCategory(FG.calc.inMonth(txs, FG.month.current()), 'expense')
+      .filter((x) => OPTIONAL.includes(x.cat.id) && x.amount > 0)
+      .slice(0, 2);
+    return top.length ? ` Nên bớt trước ${top.map((x) => FG.esc(x.cat.name)).join(' và ')}, tháng này đã chi ${top.map((x) => money(x.amount)).join(' và ')}.` : '';
+  }
   function renderActs() {
     const cf = r.cashflow;
     const jar = cf.savingJarPlan;
@@ -127,7 +141,14 @@
     const comp = cf.compensationPlan;
     const compText =
       cf.compensationStatus === 'AVAILABLE' && comp && comp.weeklyCutTarget > 0
-        ? `<p class="act-cond is-warn">${FG.icon('alert', 15)}<span>Để không thủng ví trước mốc căng nhất (${short(comp.bindingDate)}), bạn phải cắt giảm chi tiêu ít nhất <b class="num">${money(comp.weeklyCutTarget)}/tuần</b> trong <b>${comp.weeksCount} tuần</b> tới.</span></p>`
+        ? `<p class="act-cond is-warn">${FG.icon('alert', 15)}<span>${
+            // Mốc thiếu gần (dưới 7 ngày): quy ra mức/tuần sẽ phóng đại (thiếu 675k ngày mai thành 4,7 triệu/tuần)
+            comp.bindingDays < 7
+              ? `Để không thủng ví, bạn cần bù ít nhất <b class="num">${money(comp.bindingAmount)}</b> trước ngày ${short(comp.bindingDate)}${
+                  cf.maxExtraDeficit > comp.bindingAmount ? `, tổng cộng <b class="num">${money(cf.maxExtraDeficit)}</b> trước ngày ${short(comp.peakDate)}` : ''
+                }.`
+              : `Để không thủng ví trước mốc căng nhất (${short(comp.bindingDate)}), bạn phải cắt giảm chi tiêu ít nhất <b class="num">${money(comp.weeklyCutTarget)}/tuần</b> trong <b>${comp.weeksCount} tuần</b> tới.`
+          }${cutTip()}</span></p>`
         : cf.compensationStatus === 'NO_TIME'
         ? `<p class="act-cond is-danger">${FG.icon('alert', 15)}<span>Ví đã thủng ngay từ hôm nay, không còn đủ thời gian cắt giảm chi tiêu để bù đắp.</span></p>`
         : '';
@@ -269,7 +290,7 @@
     $('loading').hidden = false;
     $('loadErr').hidden = true;
     try {
-      r = await FG.backend.analyzeBnpl(plan);
+      [r, txs] = await Promise.all([FG.backend.analyzeBnpl(plan), FG.tx.list().catch(() => [])]);
     } catch (err) {
       $('loading').hidden = true;
       $('loadErr').hidden = false;

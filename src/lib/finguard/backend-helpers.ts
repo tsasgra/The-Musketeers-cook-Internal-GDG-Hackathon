@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type ContentListUnion, type GenerateContentConfig, type ThinkingConfig } from "@google/genai";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { bnplCartSchema, expenseSchema, incomeSchema } from "./schema";
 import {
@@ -15,6 +15,43 @@ import {
 } from "./anomaly";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+// gemini-3.5-flash hay quá tải (503) và có lúc treo hơn 40 giây mới báo lỗi. Đọc ảnh và viết lời nhắc không cần
+// "suy nghĩ": tắt nó đi (đo với ảnh mẫu: 1,5–2,8 giây), mỗi lần gọi có hạn giờ, model chính lỗi thì chuyển model dự phòng.
+const GEMINI_MODELS: { model: string; thinkingConfig: ThinkingConfig }[] = [
+  { model: "gemini-2.5-flash", thinkingConfig: { thinkingBudget: 0 } },
+  { model: "gemini-3.5-flash-lite", thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+];
+
+/** Gemini không trả lời được (quá tải, quá giờ, không đọc được ảnh): status + câu báo lỗi cho người dùng. */
+export class GeminiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function generateWithFallback(contents: ContentListUnion, config: GenerateContentConfig, totalMs: number) {
+  const deadline = Date.now() + totalMs;
+  let lastError: unknown = null;
+  for (const [i, m] of GEMINI_MODELS.entries()) {
+    const left = deadline - Date.now();
+    if (left < 1500) break;
+    // Model chính được 60% thời gian còn lại để model dự phòng vẫn kịp chạy
+    const timeout = i < GEMINI_MODELS.length - 1 ? Math.round(left * 0.6) : left;
+    try {
+      return await ai.models.generateContent({ model: m.model, contents, config: { ...config, thinkingConfig: m.thinkingConfig, httpOptions: { timeout } } });
+    } catch (error) {
+      console.error(`Gemini ${m.model} lỗi:`, error);
+      lastError = error;
+    }
+  }
+  const seconds = Math.round(totalMs / 1000);
+  if (lastError instanceof Error && lastError.name === "AbortError")
+    throw new GeminiError(504, `AI đọc quá ${seconds} giây chưa xong. Thử lại, hoặc nhập tay.`);
+  if ((lastError as { status?: number } | null)?.status === 400)
+    throw new GeminiError(422, "AI không đọc được ảnh này. Thử ảnh rõ hơn, hoặc nhập tay.");
+  throw new GeminiError(503, "AI đọc ảnh đang quá tải. Thử lại sau vài giây, hoặc nhập tay.");
+}
 
 /**
  * Lấy ngày hôm nay dạng YYYY-MM-DD theo múi giờ Việt Nam (tránh lệch ngày khi deploy Vercel UTC).
@@ -228,7 +265,7 @@ export function mapExpenseRows(rows: any[]): ExpenseTransaction[] {
 }
 
 /**
- * Gọi Gemini 2.5 Flash OCR ảnh chụp màn hình -> trả về JSON chuẩn theo schema.ts.
+ * Gọi Gemini OCR ảnh chụp màn hình (tối đa 15 giây, có model dự phòng) -> trả về JSON chuẩn theo schema.ts.
  */
 export async function extractImageToJson(
   base64Image: string,
@@ -248,9 +285,8 @@ export async function extractImageToJson(
     income: `Trích xuất thông tin giao dịch nhận tiền (thu nhập) từ ảnh biến động số dư. Ngày hôm nay là ${todayISO}. Nếu ảnh chỉ ghi ngày/tháng mà thiếu năm, hãy dùng năm hiện tại của ${todayISO}.`,
   };
 
-  const response = await ai.models.generateContent({
-    model: "gemini-3.5-flash",
-    contents: [
+  const response = await generateWithFallback(
+    [
       {
         inlineData: {
           mimeType,
@@ -259,12 +295,13 @@ export async function extractImageToJson(
       },
       { text: promptMap[mode] },
     ],
-    config: {
+    {
       responseMimeType: "application/json",
       responseSchema: schemaMap[mode],
       temperature: 0.1, // Giữ thấp để OCR bóc tách chính xác, không bịa số
     },
-  });
+    15000
+  );
 
   if (!response.text) {
     throw new Error("Gemini không trả về nội dung OCR.");
@@ -305,14 +342,15 @@ Kết quả mô phỏng dòng tiền:
 Các cảnh báo bất thường nổi bật:
 ${topAlerts || "- Không có cảnh báo chi tiêu bổ sung."}
 
-Yêu cầu: Không dùng gạch đầu dòng, không lặp lại máy móc toàn bộ con số, nhấn mạnh vào rủi ro thủng ví/áp lực trả nợ và gợi ý nhẹ nhàng chuyển sang Hoãn 48 giờ hoặc Hũ tích lũy.`;
+Yêu cầu: Không dùng gạch đầu dòng, không lặp lại máy móc toàn bộ con số, ${
+    cashflow.isSafe
+      ? "số dư 60 ngày tới vẫn trên ngưỡng an toàn nên KHÔNG nói ví sẽ thủng, hãy nhấn mạnh tốc độ chi tiêu và các cảnh báo ở trên"
+      : "nhấn mạnh vào rủi ro thủng ví/áp lực trả nợ"
+  } và gợi ý nhẹ nhàng chuyển sang Hoãn 48 giờ hoặc Hũ tích lũy.`;
 
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: { temperature: 0.7 },
-    });
+    // Lời nhắc chỉ là phần thêm: chờ tối đa 8 giây rồi dùng câu cảnh báo của engine
+    const response = await generateWithFallback(prompt, { temperature: 0.7 }, 8000);
 
     return response.text?.trim() || cashflow.warningMessage;
   } catch (error) {

@@ -529,10 +529,15 @@ function runCashflowEngine(
           binding = x;
         }
       }
+      // Mốc thiếu nhiều nhất (cùng số với maxExtraDeficit), lấy ngày đầu tiên chạm mức đó
+      const peak = extras.find((x) => x.extra === maxExtraDeficit) || binding;
       compensationPlan = {
         weeklyCutTarget,
         weeksCount: Math.max(1, Math.ceil(binding.dayIndex / 7)),
         bindingDate: binding.date,
+        bindingAmount: binding.extra,
+        bindingDays: binding.dayIndex,
+        peakDate: peak.date,
       };
     }
   }

@@ -90,6 +90,12 @@ try {
   r = await call('POST', '/api/bnpl/analyze', { userId: USER_ID, newBnpl: { provider: 'KREDIVO', itemName: 'Laptop', itemPrice: 30000000, totalPayable: 30000000, selectedTerm: 1, amountPerTerm: 30000000, dueDayOfMonth: Number(due7.slice(8, 10)), firstDueDate: due7, isZeroInterest: true } });
   const big = r.data && r.data.cashflow;
   check('món quá sức, kỳ đầu sau 7 ngày: DANGER, bù đắp AVAILABLE (weeklyCutTarget > 0)', big && big.status === 'DANGER' && big.compensationStatus === 'AVAILABLE' && big.compensationPlan.weeklyCutTarget > 0 && big.compensationPlan.bindingDate, big && { s: big.status, c: big.compensationStatus, p: big.compensationPlan });
+  check('kỳ đầu sau 7 ngày: bindingDays 7, có bindingAmount và peakDate', big && big.compensationPlan && big.compensationPlan.bindingDays === 7 && big.compensationPlan.bindingAmount > 0 && big.compensationPlan.peakDate >= big.compensationPlan.bindingDate, big && big.compensationPlan);
+  // Mốc thiếu ngày mai: mức/tuần = số thiếu × 7 (phóng đại), nên giao diện báo bindingAmount trước bindingDate
+  const due1 = plus(1);
+  r = await call('POST', '/api/bnpl/analyze', { userId: USER_ID, newBnpl: { provider: 'KREDIVO', itemName: 'Laptop', itemPrice: 30000000, totalPayable: 30000000, selectedTerm: 1, amountPerTerm: 30000000, dueDayOfMonth: Number(due1.slice(8, 10)), firstDueDate: due1, isZeroInterest: true } });
+  const p1 = r.data && r.data.cashflow && r.data.cashflow.compensationPlan;
+  check('kỳ đầu ngày mai: bindingDays 1, bindingDate = ngày mai, weeklyCutTarget = bindingAmount × 7', p1 && p1.bindingDays === 1 && p1.bindingDate === due1 && p1.bindingAmount > 0 && p1.weeklyCutTarget === Math.ceil(p1.bindingAmount * 7), p1);
   r = await call('POST', '/api/bnpl/analyze', { userId: USER_ID, newBnpl: shoe, savingDays: 10 });
   check('savingDays 10 -> dailySavingAmount = ceil(remaining/10)', r.data.cashflow.savingJarPlan.canBuyNow || r.data.cashflow.savingJarPlan.dailySavingAmount === Math.ceil(r.data.cashflow.savingJarPlan.remainingAmount / 10), r.data.cashflow.savingJarPlan);
   r = await call('POST', '/api/bnpl/analyze', { userId: USER_ID, newBnpl: { provider: 'OTHER', itemName: 'Ốp lưng', itemPrice: 50000, totalPayable: 60000, selectedTerm: 1, amountPerTerm: 60000, dueDayOfMonth: 28, isZeroInterest: false } });

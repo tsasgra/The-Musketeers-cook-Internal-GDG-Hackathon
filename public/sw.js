@@ -1,14 +1,14 @@
 // Service worker của FinGuard: cho cài lên màn hình chính và mở được khi mất mạng.
 // Có mạng thì luôn lấy bản mới nhất (mạng trước, bộ nhớ đệm sau), nên cập nhật code không bị kẹt bản cũ.
 // Đổi VERSION khi thêm hoặc bớt tệp trong SHELL.
-const VERSION = 'fg-v6';
+const VERSION = 'fg-v7';
 const SHELL = [
   './',
   'index.html', 'auth.html', 'onboarding.html', 'record.html', 'transactions.html', 'goals.html', 'guard.html', 'result.html',
   'css/style.css', 'css/responsive.css', 'css/auth.css',
   'js/config.js', 'js/api.js', 'js/common.js', 'js/cashflow.js', 'js/engine.js', 'js/store.js', 'js/charts.js',
   'js/auth.js', 'js/onboarding.js', 'js/dashboard.js', 'js/record.js', 'js/transactions.js', 'js/goals.js', 'js/guard.js', 'js/result.js',
-  'img/icon.svg', 'img/icon-192.png', 'img/icon-512.png', 'img/sample-cart.svg', 'img/og.jpg',
+  'img/icon.svg', 'img/icon-192.png', 'img/icon-512.png', 'img/sample-cart.svg', 'img/sample-receipt.svg', 'img/og.jpg',
   'manifest.webmanifest',
 ];
 const FONTS = 'fg-fonts';
